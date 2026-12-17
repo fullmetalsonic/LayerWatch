@@ -1,0 +1,141 @@
+<UserControl x:Class="LayerWatch.PrinterView" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:local="clr-namespace:LayerWatch" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" FontFamily="Malgun Gothic" FontSize="14" Foreground="#172739" UseLayoutRounding="True">
+  <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+   <Grid Margin="22,16,22,12" MaxWidth="1460">
+    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="14"/><RowDefinition Height="*" MinHeight="455"/>
+     <RowDefinition Height="14"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+    <Border Style="{StaticResource Panel}" Padding="17,13">
+     <StackPanel>
+      <DockPanel>
+       <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+        <Button Content="감지 기록" Click="OpenPhotos" Margin="0,0,7,0"/>
+        <Button Name="PhoneButton" Content="휴대폰 알림" Click="PhoneClick" Margin="0,0,7,0"/>
+        <Button Name="ConnectButton" Content="연결 확인" Click="ConnectClick" MinWidth="96" Background="#E6EEFC" Foreground="#1A4CAD"/>
+       </StackPanel>
+       <Button Name="Choose" DockPanel.Dock="Left" Content="연결 방식  ·  AD5M Pro" Click="ChooseConnection" Padding="11,0" Margin="0,0,12,0"
+        ToolTip="연결 해제 후 연결 주소와 인증 정보를 변경할 수 있습니다." ToolTipService.ShowOnDisabled="True"/>
+       <StackPanel Orientation="Horizontal">
+        <Ellipse Name="StatusDot" Width="8" Height="8" Fill="#8291A3" Margin="0,0,7,0"/>
+        <TextBlock Name="LinkState" Text="연결 전" Foreground="#3A506B" FontWeight="SemiBold" FontSize="13"/>
+        <TextBlock Name="ModeBadge" FontSize="12" Foreground="#516380" Margin="12,0,0,0"/>
+       </StackPanel>
+      </DockPanel>
+     <Grid Name="Credentials" Margin="0,12,0,0">
+      <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width=".83*"/>
+       <ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+      <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+      <TextBlock Style="{StaticResource Small}" FontWeight="SemiBold" Name="AddressTitle" Text="프린터 IP 주소" Margin="0,0,0,5"/>
+      <ComboBox Grid.Row="1" Name="Address" IsEditable="True" IsTextSearchEnabled="False" MaxDropDownHeight="130"
+        AutomationProperties.Name="프린터 IPv4 주소" FontFamily="Consolas" FontSize="15"/>
+      <Button Grid.Column="1" Grid.Row="1" Name="SearchButton" Content="자동 찾기" Click="FindPrinter" Margin="7,0,18,0"/>
+      <TextBlock Grid.Column="2" Style="{StaticResource Small}" Name="PinTitle" Text="프린터 ID  ·  8자리" FontWeight="SemiBold" Margin="0,0,0,5"/>
+      <PasswordBox Grid.Row="1" Grid.Column="2" Name="Pin" MaxLength="8" Height="34" Padding="10,4" VerticalContentAlignment="Center"
+         AutomationProperties.Name="프린터 ID 8자리" BorderBrush="#8593A5" PasswordChar="●" />
+      <StackPanel Grid.RowSpan="2" Grid.ColumnSpan="3" Name="ServerPanel" Visibility="Collapsed" VerticalAlignment="Center">
+       <TextBlock Name="ServerTitle" FontWeight="Bold" FontSize="15"/>
+       <TextBlock Name="ServerNote" TextWrapping="Wrap" Style="{StaticResource Small}" Margin="0,5,0,0"/>
+      </StackPanel>
+      <CheckBox Grid.Column="3" Grid.Row="1" Name="Remember" Margin="14,0,0,0" Content="이 PC에 저장" ToolTip="현재 Windows 계정으로 암호화해 이 폴더에 저장합니다."/>
+     </Grid>
+      <TextBlock Name="Hint" TextWrapping="Wrap" Style="{StaticResource Small}" Margin="0,8,0,0"
+         Text="프린터 ID는 본체 설정 → 네트워크 → 네트워크 모드에 있습니다. LAN Only는 꺼 둬도 됩니다."/>
+     </StackPanel>
+    </Border>
+    <Grid Grid.Row="2">
+     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="15"/><ColumnDefinition Width="342"/></Grid.ColumnDefinitions>
+     <Border Style="{StaticResource Panel}" ClipToBounds="True">
+      <Grid>
+       <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+       <Border Background="#101B2C" CornerRadius="12,12,0,0">
+        <Grid>
+         <Grid Name="IdleScreen" VerticalAlignment="Center">
+          <StackPanel HorizontalAlignment="Center">
+           <Viewbox Width="56" Height="46" Margin="0,0,0,19"><Grid>
+            <Path Stroke="#8BA9D0" StrokeThickness="1.7" StrokeLineJoin="Round" Data="M1 7 Q1 4 4 4 H24 Q27 4 27 7 V21 Q27 24 24 24 H4 Q1 24 1 21 Z M27 11 L36 6 V22 L27 17"/>
+            <Ellipse Width="7" Height="7" Fill="#7DE4D7" Margin="6,9,0,0" HorizontalAlignment="Left" VerticalAlignment="Top"/>
+           </Grid></Viewbox>
+           <TextBlock Name="IdleTitle" Text="프린터 또는 카메라를 연결해 주세요" FontSize="18" Foreground="#F6FAFF" FontWeight="SemiBold" HorizontalAlignment="Center"/>
+           <TextBlock Name="IdleText" Text="연결하면 이곳에 카메라 영상이 표시됩니다." FontSize="13" Foreground="#AFBED4" Margin="0,9,0,0" HorizontalAlignment="Center"/>
+          </StackPanel>
+         </Grid>
+         <Border AutomationProperties.Name="프린터 실시간 카메라">
+          <Border.Background><ImageBrush x:Name="Preview" Stretch="Uniform"/></Border.Background>
+         </Border>
+         <Button Name="SampleButton" IsEnabled="False" Content="사례 저장" VerticalAlignment="Bottom" HorizontalAlignment="Right" Margin="14" Height="31" Click="SaveExample" Background="#DD192C42" Foreground="White" ToolTip="현재 화면을 학습용 미분류 사진으로 저장합니다."/>
+         <Border Background="#D4121F2F" Margin="14" Padding="10,6" HorizontalAlignment="Left" VerticalAlignment="Top" CornerRadius="6">
+          <StackPanel Orientation="Horizontal"><Ellipse Name="CamDot" Width="7" Height="7" Fill="#97A8C0" Margin="0,0,7,0"/>
+           <TextBlock Name="CamTag" Text="카메라 대기" Foreground="White" FontSize="12"/></StackPanel>
+         </Border>
+        </Grid>
+       </Border>
+       <StackPanel Grid.Row="1" Margin="16,12,16,14">
+        <DockPanel Margin="0,0,0,8">
+         <TextBlock Name="Percent" DockPanel.Dock="Right" FontWeight="Bold" Foreground="{StaticResource Blue}" Text="—" Margin="10,0,0,0"/>
+         <TextBlock Name="JobName" Text="연결된 출력 작업 없음" TextTrimming="CharacterEllipsis" FontWeight="SemiBold" FontSize="14"/>
+        </DockPanel>
+        <TextBlock Name="StaleNotice" Visibility="Collapsed" FontSize="12" Foreground="#9B4523" TextWrapping="Wrap" Margin="0,0,0,6"/>
+        <ProgressBar Name="JobBar" Value="0" Height="5" BorderThickness="0" Background="#E9EFF6" Foreground="#2762D8"/>
+        <Grid Margin="0,11,0,0">
+         <Grid.ColumnDefinitions><ColumnDefinition Width="1.1*"/><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
+         <TextBlock Name="PrinterState" Text="연결 전" Foreground="#2D4B69" FontWeight="Bold" FontSize="13"/>
+         <TextBlock Grid.Column="1" Name="Nozzle" Text="노즐  —" FontSize="13" HorizontalAlignment="Center"/>
+         <TextBlock Grid.Column="2" Name="Bed" Text="베드  —" FontSize="13" HorizontalAlignment="Right"/>
+        </Grid>
+       </StackPanel>
+      </Grid>
+     </Border>
+     <Border Grid.Column="2" Style="{StaticResource Panel}" Padding="19,16,19,17">
+      <DockPanel>
+       <Button Name="Action" DockPanel.Dock="Bottom" Style="{StaticResource Primary}" FontSize="15" Content="감시 시작" Height="46" Click="ToggleWatch" Margin="0,12,0,0"/>
+       <StackPanel>
+        <DockPanel><Button DockPanel.Dock="Right" Content="감시 설정" Height="30" Click="SettingsClick" Name="OptionsButton" Padding="10,0"/>
+         <TextBlock Text="AI 출력 감시" FontWeight="Bold" FontSize="18"/></DockPanel>
+        <Border Background="#F1F5FB" Padding="14,12" CornerRadius="8" Margin="0,8,0,10">
+         <StackPanel>
+          <DockPanel>
+           <TextBlock Name="Score" DockPanel.Dock="Right" Text="—" FontWeight="Bold" FontSize="23" FontFamily="Segoe UI" Foreground="{StaticResource Blue}"/>
+           <TextBlock Text="AI 원점수  ·  판정 영역" FontWeight="SemiBold" FontSize="13"/>
+          </DockPanel>
+          <ProgressBar Height="6" Name="ScoreBar" BorderThickness="0" Background="#DCE6F6" Foreground="{StaticResource Blue}" Margin="0,6,0,9"/>
+          <DockPanel><TextBlock Name="Consecutive" DockPanel.Dock="Right" Style="{StaticResource Small}" Text="0 / 3회" Margin="6,0,0,0"/>
+           <TextBlock Name="WatchState" Text="감시 꺼짐" TextWrapping="Wrap" FontSize="13" Foreground="#274368" FontWeight="SemiBold"/></DockPanel>
+          <TextBlock Name="Breakdown" Style="{StaticResource Small}" Text="듀얼 모델 · 분석 대기" Margin="0,5,0,0" TextWrapping="Wrap"/>
+          <TextBlock Name="PatternState" Foreground="#255993" FontWeight="SemiBold" FontSize="12" Margin="0,4,0,0" TextWrapping="Wrap" Visibility="Collapsed"/>
+          <TextBlock Name="ProtectionInfo" TextWrapping="Wrap" Visibility="Collapsed" Foreground="#8B4513" FontSize="12" Margin="0,6,0,0"/>
+         </StackPanel>
+        </Border>
+        <StackPanel Name="Options">
+         <DockPanel><TextBlock Text="분석 모델" FontSize="13" FontWeight="SemiBold"/>
+          <ComboBox Name="Model" SelectedIndex="0" Width="191" HorizontalAlignment="Right" AutomationProperties.Name="AI 모델">
+           <ComboBoxItem Content="복합  ·  Light + Standard"/><ComboBoxItem Content="Light"/><ComboBoxItem Content="Standard"/>
+          </ComboBox></DockPanel>
+         <DockPanel Margin="0,12,0,2"><TextBlock Name="LevelTitle" Text="동시 감지 기준" FontSize="13" FontWeight="SemiBold"/>
+          <TextBlock Name="ThresholdLabel" Foreground="{StaticResource Blue}" Text="75%" HorizontalAlignment="Right" FontWeight="Bold"/></DockPanel>
+         <Slider Name="Threshold" Minimum="50" Maximum="95" Value="75" TickFrequency="5" SmallChange="5" LargeChange="5" AutomationProperties.Name="감지 기준 퍼센트"/>
+         <DockPanel Margin="0,6,0,2"><TextBlock Name="CountTitle" Text="동시 연속 감지" FontSize="13" FontWeight="SemiBold"/>
+          <TextBlock Name="RequiredLabel" Foreground="{StaticResource Blue}" Text="3회" HorizontalAlignment="Right" FontWeight="Bold"/></DockPanel>
+         <Slider Name="Required" Minimum="2" Maximum="10" Value="3" TickFrequency="1" AutoToolTipPlacement="TopLeft" AutomationProperties.Name="연속 감지 횟수"/>
+         <TextBlock Name="RuleHint" Style="{StaticResource Small}" FontWeight="SemiBold" Margin="0,5,0,0" TextWrapping="Wrap" Text="한 모델 85% × 5회   ·   동시 90% × 2회"/>
+         <CheckBox Name="Wide" Margin="0,9,0,0" Content="베드 양쪽까지 넓게 분석" IsChecked="True"/>
+         <CheckBox Name="AutoPause" Margin="0,10,0,0" Content="불량 감지 시 자동 일시정지" IsChecked="False" FontWeight="Bold"/>
+         <TextBlock Name="OptionHint" Style="{StaticResource Small}" Margin="0,7,0,0" TextWrapping="Wrap" Text="감지 시 알림과 사진만 남기고 출력은 계속합니다."/>
+        </StackPanel>
+       </StackPanel>
+      </DockPanel>
+     </Border>
+    </Grid>
+    <Border Grid.Row="4" Style="{StaticResource Panel}" Padding="16,10">
+     <DockPanel>
+      <StackPanel DockPanel.Dock="Left" VerticalAlignment="Top" Margin="0,2,18,0">
+       <TextBlock Text="최근 기록" FontWeight="Bold"/><TextBlock Style="{StaticResource Small}" Margin="0,4,0,0" Text="현재 실행"/>
+      </StackPanel>
+      <ListBox Name="History" FontSize="12" Height="62" BorderThickness="0" Background="Transparent" Foreground="#304561"
+       ScrollViewer.HorizontalScrollBarVisibility="Disabled" AutomationProperties.Name="감시 기록"/>
+     </DockPanel>
+    </Border>
+    <DockPanel Grid.Row="5" Margin="2,10,2,0">
+     <TextBlock DockPanel.Dock="Right" Style="{StaticResource Small}" Text="{x:Static local:ReleaseCheck.Caption}" FontFamily="Segoe UI"/>
+     <TextBlock Style="{StaticResource Small}" Text="로컬 분석  ·  PrintGuard 모델 © Oliver Bravery   |   PC가 절전 상태이면 감시가 중단됩니다."/>
+    </DockPanel>
+   </Grid>
+  </ScrollViewer>
+</UserControl>

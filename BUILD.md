@@ -1,0 +1,60 @@
+# LayerWatch 1.4.0
+
+Windows x64용 .NET 10 WPF 프로그램입니다. FlashForge AD5M Pro, OctoPrint, Klipper와 Moonraker, HTTP 카메라 경로를 C#으로 구현했습니다. 실행 시 Python이나 외부 AI 서버가 필요하지 않습니다.
+
+## 빌드와 검사
+
+소스 ZIP을 빈 폴더에 풉니다. 원본 배포 ZIP의 Models 폴더는 src 아래로, Notices 폴더는 src 옆으로 복사합니다. 이미 모델과 고지문이 있는 개발 폴더에서는 복사할 필요가 없습니다. .NET 10 SDK가 있는 Windows PowerShell에서 아래 명령을 실행합니다. 이 빌드는 SDK 10.0.400 및 ONNX Runtime 1.23.2에서 확인했습니다.
+
+~~~powershell
+dotnet restore tests --locked-mode
+dotnet build tests -c Release --no-restore
+& '.\tests\bin\Release\net10.0-windows\win-x64\LayerWatch.Tests.exe'
+dotnet publish src -c Release --no-restore -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:PublishDir=..\out\LayerWatch-1.4.0
+~~~
+
+배포 시 out\LayerWatch-1.4.0에서 LayerWatch.exe, Models, Notices를 가져오고 사용법과 소스 ZIP을 함께 둡니다. 빌드 도구용 .lib 파일은 실행에 필요하지 않습니다. Data는 개인 폴더이며 배포하지 않습니다.
+
+기본 검사는 프린터에 연결하지 않습니다. 복합 판정의 경계값·연속 횟수·교차 감지와 60초 오탐 유예의 시작 및 해제 조건을 검사합니다. 예시 JPEG를 함께 지정하면 별도 스레드에서 디코딩한 카메라 영상의 확대 분석과 일시적인 프린터 조회 실패 후 복구도 검사합니다. 임시 감지 자료는 테스트 실행 파일 옆 Fixtures 하위의 고유 폴더에 생성합니다. 실제 사용자의 감지 기록과 알림 서비스에 접근하지 않습니다. Telegram과 ntfy는 메모리 내 모의 HTTP 처리기를 사용해 두 채널의 선택·사진 첨부·오류 처리를 검사합니다. 화면 검사에는 테스트 EXE에 --screens, 기존 출력 폴더, 예시 JPEG 경로를 차례로 전달합니다. 감시 화면·설정·저장 관리·휴대폰 알림·영상 재생 화면을 확인할 수 있습니다. 기존 프로그램을 감시 없이 연결하려면 LayerWatch.exe --preview를 사용합니다.
+
+ 다음 공개 예시 사진을 별도로 받아 각각 sample.jpg, second.jpg로 저장하고 테스트 EXE 뒤에 두 경로를 전달하면 실제 모델의 양성·비교 점수를 확인합니다. sample.jpg는 반복 프레임으로 재생해 작업 상태 확인과 1회 정지 및 사진 저장까지 모의 프린터로 검사합니다. 테스트 사진은 tests의 빌드 폴더 안에 저장됩니다.
+
+- https://github.com/oliverbravery/PrintGuard/blob/v3.1.1/tests/saved_states/3.1.0/prints/review-f238f19a24d7-7ad94edbd8e9.jpg
+- https://github.com/oliverbravery/PrintGuard/blob/v3.1.1/tests/saved_states/3.0.1/prints/review-0c0c048a9799-002535ef95a9.jpg
+
+테스트 전용 --pair 옵션은 명시한 로컬 프로그램 폴더에 아직 연결 정보가 없을 때만 사용합니다. 콘솔에서 내부 IP와 ID를 숨김 입력받아 실기기 검색·상태·카메라·두 모델을 확인한 뒤 그 Windows 사용자 계정으로 암호화한 연결 정보를 씁니다. 프린터 제어는 하지 않습니다. 일반 사용자는 프로그램의 연결 화면을 사용하면 됩니다.
+
+## 다중 감시 검증
+
+기본 검사에는 프로필 저장·복원, 기기별 설정 및 기록 격리, 재등록, 연결 중복 차단, 배치와 부하 조절이 포함됩니다.
+화면 검사 시 sample.jpg와 second.jpg를 같은 폴더에 두세요. --screens에 결과 폴더와 sample.jpg 경로를 주면 루프백 서버가 서로 다른 경로로 10개 장치를 제공합니다. 실제 WPF 화면과 HTTP, 카메라 디코더, ONNX 모델을 사용하여 감시 상태, 2·4·6·9분할, 페이지 이동, 상세 전환, 개별 연결 실패 복구를 검사합니다. 마지막 페이지를 보는 동안 첫 장치에만 불량 사진을 제공하고 해당 모의 장치 한 곳에서만 일시정지 요청이 한 번 수신되는지 확인합니다. 이 검사는 물리 장치의 처리량이나 동시 감시 한도를 보증하지 않습니다.
+
+## 1.3 유형 분류기 재현
+
+실행과 일반 빌드에는 배포본의 두 close.json 파일만 있으면 됩니다. 추가 분류기는 원본 ONNX 네트워크의 embedding 출력을 사용합니다. 공개 SKZ 데이터만 사용하며 개인용 Data 폴더를 읽지 않습니다. 개발용 재학습은 별도의 빈 작업 사본에서 진행하세요. Python 3.12, numpy 2.3.5, onnxruntime 1.23.2, Pillow 12.2.0과 Git을 사용했습니다. 아래 절차는 약 660 MB의 공개 사진과 별도 개발 의존성을 내려받습니다.
+
+~~~powershell
+New-Item -ItemType Directory -Force .build/training13
+$env:GIT_LFS_SKIP_SMUDGE='1'
+git clone --bare https://huggingface.co/datasets/DasKunststoffZentrumSKZ/Errors_Additive_Manufacturing_Plattform_Cam .build/training13/skz.git
+$rev='ca192db90b68cd5df4f8a0adcd7dbb9c1b8699fa'
+git -C .build/training13/skz.git archive --format=zip -o ../labels.zip $rev labels
+python -m pip install --target .build/training13/packages numpy==2.3.5 onnxruntime==1.23.2 pillow==12.2.0
+$env:PYTHONPATH=(Resolve-Path .build/training13/packages).Path
+python training/fetch.py
+python training/fit.py
+~~~
+
+파일 해시는 재학습 환경에 따라 달라질 수 있습니다. 새 결과를 채택할 때만 검증 후 DefectTypes.cs의 해시를 갱신하고 다시 빌드합니다. 빌드된 테스트 EXE에 --audit-heads .build/training13 인수를 전달하면 실제 WPF 디코더와 Standard 보조 분류기로 검증 자료를 다시 판정합니다. 사진별 SHA-256을 검사하고 원본의 표시 영역을 1.45배로 넓혀 사용합니다. 이는 라벨 위치를 아는 조건이며 자동 위치 탐지 성능을 뜻하지 않습니다. --normal-pair 뒤에 사용자가 정상이라고 확인한 JPEG 경로 두 개를 주면 읽기 전용으로 특징 유사도와 두 모델 점수를 표시합니다.
+
+• 388개 항목에서 파일 중복을 뺀 370장 중 292장을 학습하고 다른 프로필의 78장으로 확인했습니다. 한 이미지의 두 확대 배율은 같은 그룹에만 포함됩니다. 확대 조건을 개발하면서 이 평가 자료를 참조했으므로 새로운 프린터에 대한 독립 성능 보증으로 쓸 수 없습니다.
+• Standard 모델의 유형 표시 결과는 무결함 주석 비교군 32장 중 경고 없음 32장, 스파게티 32장 중 26장, 압출 부족 12장 중 7장, 첫층 이상 2장 중 0장이었습니다. 미판정은 정상 판정과 다릅니다. 압출 부족 검증은 한 출력 프로필에 국한되고 첫층 학습은 중복 제거 후 8장뿐입니다.
+• 다른 프린터의 상태·일시정지는 모의 HTTP로, JPEG 요청은 루프백 서버로 검증합니다. 실제 프린터 제어 명령은 일반 테스트와 연결 시험에서 전송하지 않습니다. 반복 패턴 검사는 여러 주기의 합성 자이로이드 단면, 누적되는 불규칙 선, 이동 가림과 조명 변화로 검사합니다.
+
+## 라이선스
+
+Models 하위의 별도 close.json은 SKZ 자료에서 얻은 보조 분류 계수이며 출처와 변경 내용 및 CC BY-SA 4.0 조건은 Notices/LayerWatch-SKZ.txt에 있습니다.
+
+
+LayerWatch source code is provided under the GNU Affero General Public License version 3 only, without warranty. See Notices/AGPL-3.0.txt.
+PrintGuard detection model weights Copyright (C) 2026 Oliver Bravery. Unmodified Light and Standard ONNX weights and metadata from https://github.com/oliverbravery/PrintGuard/tree/v3.1.1/models are provided under AGPL-3.0-only with the attribution requirement in Notices/LICENSE.md. The package includes the original model files, notices and separate dependency licenses. No PrintGuard application or firmware is installed.

@@ -1,0 +1,61 @@
+<Window x:Class="LayerWatch.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:local="clr-namespace:LayerWatch" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ Title="LayerWatch  ·  3D 프린터 출력 감시" Width="1120" Height="880" MinWidth="900" MinHeight="630"
+ WindowStartupLocation="CenterScreen" FontFamily="Malgun Gothic" FontSize="14" Foreground="#172739" Background="#F1F4F8"
+ UseLayoutRounding="True" SnapsToDevicePixels="True" TextOptions.TextFormattingMode="Display">
+ <DockPanel>
+  <Border DockPanel.Dock="Top" Background="White" BorderBrush="#DCE3EC" BorderThickness="0,0,0,1" Padding="20,12">
+   <DockPanel>
+    <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
+     <Button Name="Attention" Visibility="Collapsed" Background="#FFEDD7" Foreground="#873617" Click="ShowNotice" Margin="0,0,7,0" Padding="11,0"/>
+     <Button Name="Add" Content="＋ 기기 추가" Click="AddDevice" Style="{StaticResource Primary}" Padding="13,0" Margin="0,0,7,0"/>
+     <Button Name="Updates" Content="업데이트" Click="OpenUpdates" Margin="0,0,7,0" Padding="10,0"/>
+     <Button Content="트레이로" Click="Minimize" ToolTip="창을 숨겨도 모든 기기의 감시가 계속됩니다." Padding="11,0"/>
+    </StackPanel>
+    <StackPanel Orientation="Horizontal" DockPanel.Dock="Left">
+     <Border Width="38" Height="38" CornerRadius="10" Background="{StaticResource Blue}">
+      <Viewbox Margin="7"><Grid>
+       <Path Data="M1 7 L14 0 L27 7 L14 14 Z" Fill="White"/>
+       <Path Data="M1 13 L14 20 L27 13 M1 19 L14 26 L27 19" Stroke="#AEF2EB" StrokeThickness="2.5" StrokeLineJoin="Round"/>
+      </Grid></Viewbox>
+     </Border>
+     <TextBlock Text="LayerWatch" FontFamily="Segoe UI" FontSize="23" FontWeight="Bold" Margin="11,0,16,2"/>
+     <Button Name="All" Click="WallClick" Content="전체 보기" Padding="12,0" Visibility="Collapsed" Margin="0,0,8,0"/>
+    </StackPanel>
+    <Grid Margin="0,0,10,0">
+     <DockPanel Name="DeviceSelector" HorizontalAlignment="Left" MaxWidth="365">
+      <Button Name="Manage" DockPanel.Dock="Right" Click="ManageDevice" Padding="10,0" Margin="7,0,0,0" Content="관리" ToolTip="기기 이름 변경 또는 목록에서 삭제"/>
+      <TextBlock Name="SoloName" FontWeight="Bold" FontSize="16" TextTrimming="CharacterEllipsis" MaxWidth="245" Margin="4,0,8,0"/>
+      <ComboBox Name="Selector" MinWidth="140" MaxWidth="280" AutomationProperties.Name="상세 화면 기기 선택" SelectionChanged="ChooseDevice"/>
+     </DockPanel>
+     <TextBlock Name="WallTitle" Visibility="Collapsed" Text="전체 보기" FontSize="17" FontWeight="Bold"/>
+    </Grid>
+   </DockPanel>
+  </Border>
+  <Border Name="SummaryStrip" DockPanel.Dock="Top" BorderThickness="0,0,0,1" BorderBrush="#D7E1ED" Padding="22,8" Background="#F9FBFF" Visibility="Collapsed">
+   <DockPanel>
+    <StackPanel Name="LayoutControls" DockPanel.Dock="Right" Orientation="Horizontal">
+     <Button Name="Prev" Content="이전" Click="PrevPage" Height="30" Padding="9,0"/>
+     <TextBlock Name="PageNumber" Margin="12,0" FontSize="13"/>
+     <Button Name="Next" Content="다음" Click="NextPage" Height="30" Padding="9,0" Margin="0,0,14,0"/>
+     <ComboBox Name="LayoutChoice" Width="118" SelectedIndex="0" SelectionChanged="LayoutChanged" Height="30" AutomationProperties.Name="화면 배치">
+      <ComboBoxItem Content="자동 배치"/><ComboBoxItem Content="2분할"/><ComboBoxItem Content="4분할"/>
+      <ComboBoxItem Content="6분할"/><ComboBoxItem Content="9분할"/>
+     </ComboBox>
+    </StackPanel>
+    <TextBlock Name="Summary" FontSize="13" Foreground="#294666" TextTrimming="CharacterEllipsis" FontWeight="SemiBold"/>
+   </DockPanel>
+  </Border>
+  <Grid>
+   <ContentControl Name="Detail" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
+   <DockPanel Name="Overview" Visibility="Collapsed" Margin="14,10,14,8">
+    <DockPanel DockPanel.Dock="Bottom" Margin="6,4,6,0">
+     <TextBlock DockPanel.Dock="Right" Style="{StaticResource Small}" Text="{x:Static local:ReleaseCheck.Caption}"/>
+     <TextBlock Style="{StaticResource Small}" Text="영상을 누르면 상세 화면이 열립니다. 다른 화면의 기기도 계속 감시합니다.    ·    PrintGuard 모델 © Oliver Bravery"/>
+    </DockPanel>
+    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Name="WallScroll">
+     <UniformGrid Name="Wall" Rows="1" Columns="2"/>
+    </ScrollViewer>
+   </DockPanel>
+  </Grid>
+ </DockPanel>
+</Window>

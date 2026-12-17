@@ -1,0 +1,15 @@
+**/bin/
+**/obj/
+.build/
+out/
+**/Data/
+*.user
+*.zip
+**/__pycache__/
+*.pyc
+*.dpapi
+.vs/
+*.jpg
+*.jpeg
+*.log
+.env

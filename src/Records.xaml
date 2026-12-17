@@ -1,0 +1,53 @@
+<Window x:Class="LayerWatch.Records" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ Title="LayerWatch  ·  감지 기록" Width="905" Height="692" MinWidth="760" MinHeight="550" WindowStartupLocation="CenterOwner"
+ Background="#F1F4F8" Foreground="#172739" FontFamily="Malgun Gothic" FontSize="14" UseLayoutRounding="True">
+ <DockPanel Margin="20">
+  <DockPanel DockPanel.Dock="Top" Margin="0,0,0,14">
+   <Button Content="학습 자료 내보내기" Click="Export" DockPanel.Dock="Right"/>
+   <Button Content="폴더 열기" Click="Folder" DockPanel.Dock="Right" Margin="0,0,8,0"/>
+   <Button Content="새로고침" Click="RefreshClick" DockPanel.Dock="Right" Margin="0,0,8,0"/>
+   <TextBlock Text="감지 기록" FontSize="21" FontWeight="Bold"/>
+  </DockPanel>
+  <StackPanel DockPanel.Dock="Bottom" Margin="0,12,0,0">
+   <TextBlock Name="Info" Foreground="#285490" TextWrapping="Wrap" FontWeight="SemiBold"/>
+   <TextBlock Text="정상 2장부터 비교하고 불량도 유형별 2장부터 학습합니다. 분류한 사진·영상은 자동 삭제되지 않습니다." Style="{StaticResource Small}" TextWrapping="Wrap" Margin="0,5,0,0"/>
+  </StackPanel>
+  <Grid>
+   <Grid.ColumnDefinitions><ColumnDefinition Width="228"/><ColumnDefinition Width="14"/><ColumnDefinition/></Grid.ColumnDefinitions>
+   <Border Style="{StaticResource Panel}" Padding="12">
+    <DockPanel>
+     <TextBlock Name="Summary" DockPanel.Dock="Top" Margin="3,0,0,9" FontWeight="SemiBold"/>
+     <ListBox Name="ItemsList" BorderThickness="0" SelectionChanged="SelectItem" DisplayMemberPath="Title" FontSize="13" ScrollViewer.HorizontalScrollBarVisibility="Disabled" AutomationProperties.Name="저장 기록">
+      <ListBox.ItemContainerStyle><Style TargetType="ListBoxItem"><Setter Property="Padding" Value="4,10"/></Style></ListBox.ItemContainerStyle>
+     </ListBox>
+    </DockPanel>
+   </Border>
+   <Border Style="{StaticResource Panel}" Grid.Column="2" Padding="14">
+    <DockPanel>
+     <StackPanel DockPanel.Dock="Bottom">
+      <DockPanel Margin="0,11,0,0">
+       <Button Name="Play" DockPanel.Dock="Left" Click="PlayVideo" Content="영상 재생" Margin="0,0,12,0"/>
+       <TextBlock Name="Length" DockPanel.Dock="Right" Margin="12,0,0,0" Style="{StaticResource Small}"/>
+       <Slider Name="Seek" Minimum="0" Maximum="1" ValueChanged="SeekVideo" TickFrequency="1" AutomationProperties.Name="영상 위치"/>
+      </DockPanel>
+      <TextBlock Name="Result" TextWrapping="Wrap" FontWeight="Bold" Margin="0,10,0,4"/>
+      <TextBlock Name="Scores" TextWrapping="Wrap" Style="{StaticResource Small}"/>
+      <DockPanel Name="Rating" Margin="0,12,0,0">
+       <Button Name="SaveRating" Content="분류 저장" Click="SaveLabel" DockPanel.Dock="Right" Style="{StaticResource Primary}" Margin="10,0,0,0"/>
+       <TextBlock Text="실제 상태" Margin="0,0,14,0" DockPanel.Dock="Left" FontWeight="SemiBold"/>
+       <ComboBox Name="TagList" AutomationProperties.Name="실제 출력 상태"/>
+      </DockPanel>
+     </StackPanel>
+     <Border Background="#101B2C" CornerRadius="8">
+      <Grid><Image Name="Still" Stretch="Uniform" Margin="4"/>
+       <StackPanel Name="Empty" VerticalAlignment="Center">
+        <TextBlock Name="EmptyTitle" Text="저장된 기록이 없습니다" FontSize="17" Foreground="White" FontWeight="SemiBold" HorizontalAlignment="Center"/>
+        <TextBlock Text="감지된 불량과 직접 저장한 사례가 이곳에 표시됩니다." Margin="0,10,0,0" HorizontalAlignment="Center" Foreground="#C1D0E4" FontSize="12"/>
+       </StackPanel>
+      </Grid>
+     </Border>
+    </DockPanel>
+   </Border>
+  </Grid>
+ </DockPanel>
+</Window>

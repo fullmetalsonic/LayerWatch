@@ -1,0 +1,21 @@
+LayerWatch 1.3.0 — supplementary print-type classifiers
+
+Data attribution
+Das Kunststoff-Zentrum (SKZ), Errors_Additive_Manufacturing_Plattform_Cam.
+Project 16IS23050B. Source revision ca192db90b68cd5df4f8a0adcd7dbb9c1b8699fa.
+https://huggingface.co/datasets/DasKunststoffZentrumSKZ/Errors_Additive_Manufacturing_Plattform_Cam
+Creative Commons Attribution-ShareAlike 4.0 International (CC BY-SA 4.0)
+https://creativecommons.org/licenses/by-sa/4.0/
+
+Changes
+Selected single-defect or object-without-defect-annotation frames from the source using its
+YOLO annotations. Grouped the split by profile or source series, removed byte duplicates,
+took two crops around the largest box of interest and extracted normalized embeddings using
+the unmodified PrintGuard Light and Standard networks. Fitted balanced ridge classifiers.
+The resulting separate Models/light/close.json and Models/standard/close.json files are
+provided under CC BY-SA 4.0. Original SKZ frames and label files are not bundled.
+No endorsement by SKZ or the PrintGuard author is implied.
+
+PrintGuard network files and LayerWatch source code remain subject to their respective
+AGPL-3.0-only terms. See LICENSE.md and AGPL-3.0.txt. No private user image or trained
+personal example is included in the distribution.

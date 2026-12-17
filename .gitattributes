@@ -1,0 +1,6 @@
+* text=auto eol=lf
+*.ico binary
+*.onnx binary
+src/Models/** -text
+Notices/** -text
+LICENSE -text
