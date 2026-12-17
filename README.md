@@ -1,5 +1,7 @@
 # LayerWatch
 
+**[English](#english)** · Local AI monitoring for 3D printers on Windows, with optional automatic pause.
+
 Windows PC에서 3D 프린터 영상을 로컬 AI로 분석합니다. 한 대는 상세 화면으로, 여러 대는 한 화면에 모아 볼 수 있습니다. 불량 징후가 이어지면 알림을 보내거나 지원 기기의 출력을 일시정지할 수 있습니다.
 
 **[Windows x64 포터블 ZIP 다운로드](https://github.com/fullmetalsonic/LayerWatch/releases/download/v1.4.0/LayerWatch-1.4.0-win-x64.zip)** · [정식 릴리스](https://github.com/fullmetalsonic/LayerWatch/releases/latest) · [한국어 사용법](사용법.txt) · [빌드와 검증](BUILD.md)
@@ -36,3 +38,46 @@ Windows PC에서 3D 프린터 영상을 로컬 AI로 분석합니다. 한 대는
 - LayerWatch 소스는 [AGPL-3.0-only](LICENSE)로 제공합니다.
 - PrintGuard detection model weights Copyright (C) 2026 Oliver Bravery. [PrintGuard v3.1.1](https://github.com/oliverbravery/PrintGuard/tree/v3.1.1/models)의 Light와 Standard 원본 모델에는 [AGPL-3.0-only 및 저작자 표시 조건](Notices/LICENSE.md)이 적용됩니다.
 - SKZ 공개 자료를 사용해 학습한 별도 분류 계수 `close.json`은 [CC BY-SA 4.0](Notices/LayerWatch-SKZ.txt)으로 제공합니다. 다른 구성 요소의 고지문은 [Notices](Notices)에 있습니다.
+
+---
+
+## English
+
+LayerWatch monitors one or more 3D printers from a Windows PC. It analyzes camera images locally and can notify you or pause a supported printer when signs of a print failure persist. **The app interface is in Korean.** The setup steps below include the Korean button labels.
+
+**[Download the Windows x64 portable ZIP](https://github.com/fullmetalsonic/LayerWatch/releases/download/v1.4.0/LayerWatch-1.4.0-win-x64.zip)** · [Latest release](https://github.com/fullmetalsonic/LayerWatch/releases/latest) · [Korean manual](사용법.txt) · [Build and test notes in Korean](BUILD.md)
+
+### Connect your first printer
+
+1. Extract the entire ZIP into a new writable folder. Keep `Models` and `Notices` next to `LayerWatch.exe` and run it. The executable is unsigned. You do not need an installer, Python or a cloud AI account.
+2. Connect the PC and printer to the same trusted local network. Choose a connection type and give the device a recognizable name. Use **＋ 기기 추가** (Add device) to register more printers.
+3. Select **연결 확인** (Check connection). Confirm that the camera and the reported printer status belong to the same machine. Under **감시 설정** (Monitoring settings), select a region that includes the print and some space around it.
+4. Leave automatic pause off and select **감시 시작** (Start monitoring). Check the alerts during a normal print. Before enabling **불량 감지 시 자동 일시정지** (Pause on failure), test it on a print you can afford to interrupt. Resume the print yourself after inspecting it.
+
+| Connection | What you need | Automatic pause |
+| --- | --- | --- |
+| FlashForge Adventurer 5M Pro | Use **자동 찾기** (Auto-discover) or enter the local IP address. Find the eight-character Printer ID under Settings → Network → Network Mode on the printer. LAN Only can stay off so you can keep using Flash Studio and the mobile app. | Supported |
+| OctoPrint | Server base URL and an application key. Leave the camera URL blank to try the default webcam stream, or supply a direct URL. | Requires job control permission |
+| Klipper with Moonraker | Moonraker base URL, an API key if required, and a camera stream or snapshot URL. | Requires `pause_resume` and valid print progress |
+| Network camera | Direct HTTP or HTTPS MJPEG stream or JPEG snapshot URL. RTSP, WebRTC and HLS are unsupported. | Alerts and records only |
+
+### How to interpret alerts
+
+The Light and Standard models score each image. With the default settings, either model can trigger a detection at 85% for five consecutive checks in the same region. Both models together can trigger it at 75% for three checks or 90% for two. **These scores are model outputs, not measured failure probabilities.**
+
+LayerWatch compares repeating infill such as gyroid with newly accumulating irregular strands. When a repeating pattern is stable and there are no early-print, movement or tangling warnings, the single-model rule requires eight checks. The two-model rules stay active.
+
+Persistent movement can indicate a detached print. A separate classifier can flag possible spaghetti, under-extrusion and first-layer defects in the selected region. Movement and these additional labels are advisory only. The classifier missed both first-layer examples in a small evaluation using cropped public images. Moving beds, reflections and occlusion can also cause false alarms or missed failures.
+
+### Multiple printers and privacy
+
+The overview shows 2, 4, 6 or 9 tiles per page. Monitoring continues on other pages. Select a tile for details or **전체 보기** (Overview) to return. Tests with ten simulated devices verified paging and separate pause commands. Real capacity depends on your PC, cameras and network. Keep the PC awake while monitoring.
+
+- Each printer has its own settings, captures, labeled examples and retention limits. Keep the local `Data` folder private. Saved credentials are encrypted for the current Windows account. Share the original ZIP when moving to a different PC.
+- Telegram and ntfy notifications are off by default. **휴대폰 알림** (Phone notifications) lets you configure the destination and optional photo attachments.
+- On launch, LayerWatch checks GitHub for the latest stable release without sending printer details or photos. Use **업데이트** (Updates) to disable startup checks or check manually. Downloads and installation are manual.
+- To upgrade, finish the current job, close LayerWatch and extract the new ZIP into a separate folder. On the same PC and Windows account, you can copy your existing `Data` folder into the new folder. Run `LayerWatch.exe --preview` first to bypass saved automatic monitoring settings.
+
+### Credits and licenses
+
+LayerWatch source code is licensed under [AGPL-3.0-only](LICENSE). PrintGuard detection model weights Copyright (C) 2026 Oliver Bravery. The unmodified Light and Standard models from [PrintGuard v3.1.1](https://github.com/oliverbravery/PrintGuard/tree/v3.1.1/models) are distributed under [AGPL-3.0-only with attribution requirements](Notices/LICENSE.md). The separate `close.json` classifiers trained on public SKZ data are distributed under [CC BY-SA 4.0](Notices/LayerWatch-SKZ.txt). See [Notices](Notices) for additional licenses.
