@@ -24,8 +24,18 @@ internal sealed class VideoBuffer
                 Clear();width=frame.Image.PixelWidth;height=frame.Image.PixelHeight;
             }
             frames.Enqueue(new(frame.At,frame.Jpeg));bytes+=frame.Jpeg.Length;
-            while(frames.Count>0 && (bytes>32*1024*1024 || frame.At-frames.Peek().At>22000))
-                bytes-=frames.Dequeue().Bytes.Length;
+            while(frames.Count>0 && frame.At-frames.Peek().At>62000)bytes-=frames.Dequeue().Bytes.Length;
+            // Thin the whole window, retaining both ends for high resolution cameras.
+            if(bytes>32*1024*1024)
+            {
+                int count=frames.Count;
+                for(int i=0;i<count;i++)
+                {
+                    var shot=frames.Dequeue();
+                    if(i%2==0 || i==count-1)frames.Enqueue(shot);
+                    else bytes-=shot.Bytes.Length;
+                }
+            }
         }
     }
     public Shot[] Around(Frame trigger)
@@ -33,7 +43,7 @@ internal sealed class VideoBuffer
         lock(frames)
         {
             if(width!=trigger.Image.PixelWidth || height!=trigger.Image.PixelHeight)return [];
-            return frames.Where(s=>Math.Abs(s.At-trigger.At)<=10000).ToArray();
+            return frames.Where(s=>Math.Abs(s.At-trigger.At)<=30000).ToArray();
         }
     }
 }

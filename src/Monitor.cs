@@ -7,8 +7,10 @@ namespace LayerWatch;
 
 internal record Settings(bool Standard=false, bool Wide=true, bool AutoPause=true, int Threshold=75, int Required=3,
     bool Dual=true,bool Early=true,bool Focus=true,bool Motion=true,bool Clips=true,bool AutoStart=true,Region? Area=null,
-    int KeepDays=30,int LimitMb=1024,bool Pattern=true)
+    int KeepDays=30,int LimitMb=1024,bool Pattern=true,LapseOptions? Timelapse=null)
 {
+    [System.Text.Json.Serialization.JsonIgnore]
+    public LapseOptions Film=>Timelapse??new();
     [System.Text.Json.Serialization.JsonIgnore]
     public Region Box=>Area is { Valid:true } r?r:Region.Default;
     [System.Text.Json.Serialization.JsonIgnore]
@@ -18,7 +20,7 @@ internal record Settings(bool Standard=false, bool Wide=true, bool AutoPause=tru
     [System.Text.Json.Serialization.JsonIgnore] public int SoloRequired=>Math.Max(5,Required);
     public bool Initial(Job j)=>Early && !j.CameraOnly && (j.Layer==1 || j.Seconds<=120);
 }
-internal record Update(Job? Job,string Message,float? Score=null,int Count=0,bool Warning=false,bool Alert=false,Reading? Analysis=null,int Needed=0,bool Stale=false,string? Protection=null,int PeriodMs=0);
+internal record Update(Job? Job,string Message,float? Score=null,int Count=0,bool Warning=false,bool Alert=false,Reading? Analysis=null,int Needed=0,bool Stale=false,string? Protection=null,int PeriodMs=0,bool Waiting=false);
 internal enum Outcome { Ignored, Alert, Paused, Unconfirmed, Changed }
 
 internal sealed class Guard(IPrinter printer,Settings settings)
@@ -147,9 +149,10 @@ internal sealed class WatchSession(ICameraPrinter printer,Settings settings,Acti
     Frame? latest;
     public Guard Detector {get;}=new(printer,settings);
     int epoch;
-    public volatile bool Armed;
+    public volatile bool Armed,Automatic;
     readonly VideoBuffer video=new();
     readonly Archive archive=store??Archive.Local;
+    public TimeLapse? Lapse {get;private set;}
     volatile bool recording;
     Task saving=Task.CompletedTask, sending=Task.CompletedTask;
     static long Now=>Environment.TickCount64;
@@ -195,7 +198,7 @@ internal sealed class WatchSession(ICameraPrinter printer,Settings settings,Acti
     async Task<Shot[]> Collect(Frame trigger,CancellationToken ct)
     {
         if(!settings.Clips)return [];
-        try {await Task.Delay((int)Math.Clamp(trigger.At+10000-Now,0,10000),ct);}
+        try {await Task.Delay((int)Math.Clamp(trigger.At+30000-Now,0,30000),ct);}
         catch(OperationCanceledException){}
         return video.Around(trigger);
     }
@@ -241,6 +244,7 @@ internal sealed class WatchSession(ICameraPrinter printer,Settings settings,Acti
             _=>"일시정지 미확인 · 프린터를 확인하세요"
         };
         if(result==Outcome.Paused)job=job with {Status="pause"};
+        if(decision.Route is Route.Nozzle or Route.Displaced) message+=" · "+decision.Name;
         var item=Incident.Create(message,reading,time) with {Profile=profile};
         sending=Notify($"{message} · {decision.Reason} · 최고 {reading.Risk:P0}",frame,ct);
         try
@@ -263,8 +267,25 @@ internal sealed class WatchSession(ICameraPrinter printer,Settings settings,Acti
         using var second=settings.Dual?new Vision(!settings.Standard):null;
         var inspector=new Inspector(settings,model,second,archive,profile);
         var pace=new AnalysisPace();
-        using var cameraStop=CancellationTokenSource.CreateLinkedTokenSource(ct);
-        Task camera=Camera(cameraStop.Token);
+        CancellationTokenSource? cameraStop=null;
+        Task camera=Task.CompletedTask;
+        async Task SetCamera(bool needed)
+        {
+            if(needed==(cameraStop!=null))return;
+            if(needed)
+            {
+                cameraStop=CancellationTokenSource.CreateLinkedTokenSource(ct);
+                camera=Camera(cameraStop.Token);
+                return;
+            }
+            cameraStop!.Cancel();
+            try {await camera;}catch(OperationCanceledException){}
+            finally {cameraStop.Dispose();cameraStop=null;}
+            Volatile.Write(ref latest,null);
+            display(null);
+        }
+        if(settings.Film.Enabled)Lapse=new(archive,profile,settings.Film,note);
+        bool hadJob=false,waiting=false;
         var guard=Detector;
         bool lost=false,previewed=false,analysisFailed=false;
         int seen=0;
@@ -317,11 +338,37 @@ internal sealed class WatchSession(ICameraPrinter printer,Settings settings,Acti
                     guard.Observe(job,Now);
                     if(feedbackPending && guard.Protection.Remaining(Now)>0)
                         note("출력 재개 확인 · 동일 오탐에 한해 60초 동안 재정지 유예");
-                    var frame=Volatile.Read(ref latest);
+                    if(Armed)
+                    {
+                        Lapse?.Observe(job);
+                        if(!job.CameraOnly && (job.Starting || job.Running || job.Paused))
+                        {
+                            if(!hadJob && Automatic)note("Auto · 출력 확인, 감시 시작");
+                            hadJob=true;
+                        }
+                        else if(hadJob && job.Ended)
+                        {
+                            hadJob=false;
+                            if(!Automatic)Armed=false;
+                            note(Automatic?"Auto · 감시 종료, 다음 출력 대기":"이번 작업 감시 종료 · 미리보기");
+                        }
+                    }
                     bool active=Armed;
+                    bool idle=active && Automatic && job.Ended;
                     recording=settings.Clips && active && (eligible || !saving.IsCompleted);
+                    if(waiting!=idle)
+                    {
+                        waiting=idle;Reset();previousSample=0;
+                        if(!idle)Volatile.Write(ref latest,null);
+                    }
+                    await SetCamera(!idle || !saving.IsCompleted);
+                    var frame=Volatile.Read(ref latest);
                     if(seen!=Volatile.Read(ref epoch)){Reset();seen=Volatile.Read(ref epoch);}
-                    if(!Fresh(frame))
+                    if(idle)
+                    {
+                        update(new(job,"Auto 대기 · 다음 출력 시 감시",Waiting:true));
+                    }
+                    else if(!Fresh(frame))
                     {
                         Reset();
                         update(new(job,frame==null?"카메라 연결 중":"영상 멈춤 · 판정 보류",Warning:true));
@@ -340,12 +387,14 @@ internal sealed class WatchSession(ICameraPrinter printer,Settings settings,Acti
                     }
                     else if(!eligible)
                     {
+                        if(job.Starting)Lapse?.Sample(job,frame!,0);
                         string? info=guard.Protection.PendingId==null?null:guard.Protection.Marked?
                             "오탐 등록 완료 · 직접 재개하면 같은 장면을 60초 유예합니다.":"오탐이면 감지 기록에서 ‘정상 · 오탐’을 저장한 후 직접 재개하세요.";
                         update(new(job,job.Paused?"일시정지 · 판정 대기":job.Ended?"대기 중 · 출력 시 자동 감시":job.Status=="error"?"프린터 오류 · 확인 필요":"출력 진행 확인 중",Warning:job.Status=="error",Protection:info));
                     }
                     else if(guard.Latched)
                     {
+                        Lapse?.Sample(job,frame!,0);
                         update(new(job,"정지 미확인 · 직접 확인 필요",Warning:true));
                     }
                     else if(frame!.At!=previousSample)
@@ -364,13 +413,13 @@ internal sealed class WatchSession(ICameraPrinter printer,Settings settings,Acti
                                 continue;
                             }
                             if(frame!.At-previousSample>5500)inspector.Reset();
-                            views=inspector.Check(frame.Image,job);
+                            views=inspector.Check(frame.Image,job,frame.At);
                         }
                         finally {pace.Record(Now-queued);AnalysisPace.Slots.Release();}
                         if(inspector.ExampleCount!=learned)
                         {
                             learned=inspector.ExampleCount;
-                            note($"이 기기에서 직접 분류한 사례 {learned}장 반영");
+                            note($"이 기기에서 학습한 사례 {learned}장 반영");
                         }
                         if(analysisFailed){note("영상 분석 복구");analysisFailed=false;}
                         previousSample=frame.At;
@@ -386,20 +435,29 @@ internal sealed class WatchSession(ICameraPrinter printer,Settings settings,Acti
                             bool triggered=!earlyOnly && guard.Sample(job,views,frame.At,key);
                             var current=guard.Current;
                             var reading=current?.Reading??views.MaxBy(v=>v.Risk)!;
-                            bool suspect=views.Any(v=>v.Risk>=settings.Threshold/100f || v.Moved || v.Pattern==Texture.Growing);
+                            bool suspect=views.Any(v=>v.Risk>=settings.Threshold/100f || v.Moved || v.Evidence!=Physical.None || v.Pattern==Texture.Growing);
                             bool checkType=reading.Kind!=null && reading.Kind!="내 정상 사례 유사";
                             interval=pace.Interval(reading.Early || suspect || checkType);
-                            string msg=earlyOnly?"진행률 0% · 관찰만":triggered?"불량 감지":guard.Count>0?current!.Name+" · 확인 중":
+                            string msg=earlyOnly?"진행률 0% · 관찰만":triggered?current!.Name+" · 불량 감지":guard.Count>0?current!.Name+" · 확인 중":
                                 guard.Suppressed?"동일 오탐 · 정지 유예":reading.ShiftHeld?"위치 변화 지속":reading.Moved?"이동 의심 · 재확인 중":
                                 reading.Pattern==Texture.Growing?"엉킴 재확인 중":
                                 checkType?"불량 유형 재확인 중":suspect?"집중 관찰 중":reading.Early?"초반 집중 감시":"정상 감시 중";
                             string? protection=remaining>0?$"같은 장면의 재정지 유예 {remaining}초 · 다른 이상은 계속 판정합니다.":null;
                             update(new(job,msg,reading.Risk,guard.Count,suspect,false,reading,current?.Required??settings.Required,Protection:protection,PeriodMs:interval));
+                            string? warning=triggered?null:advice.Observe(reading,frame.At);
+                            string marker=triggered?(current!.Route is Route.Nozzle or Route.Displaced?
+                                "불량 감지 · "+current.Name:"불량 감지"):warning??"";
+                            Lapse?.Sample(job,frame,views.Max(v=>v.Risk),marker);
                             if(triggered)await Act(guard,job,current!,views,frame,seen,ct);
-                            else if(advice.Observe(reading,frame.At) is {} movement)
+                            else if(warning is {} movement)
                             {
                                 update(new(job,movement,reading.Risk,guard.Count,true,true,reading,current?.Required??settings.Required));
-                                try{archive.Add(Incident.Create(movement,reading,DateTimeOffset.Now) with {Profile=profile},frame.Jpeg,settings);}
+                                try
+                                {
+                                    var incident=Incident.Create(movement,reading,DateTimeOffset.Now) with {Profile=profile};
+                                    archive.Add(incident,frame.Jpeg,settings);
+                                    if(settings.Clips && saving.IsCompleted)saving=SaveClip(incident,frame,Collect(frame,ct));
+                                }
                                 catch(Exception){note("감지 기록 저장 실패 · 보조 판정 사진을 저장하지 못했습니다.");}
                                 if(sending.IsCompleted)sending=Notify(movement,frame,ct);
                             }
@@ -419,9 +477,8 @@ internal sealed class WatchSession(ICameraPrinter printer,Settings settings,Acti
         }
         finally
         {
-            cameraStop.Cancel();
-            try {await camera;}catch(OperationCanceledException){}
-            await Task.WhenAll(saving,sending);
+            await SetCamera(false);
+            await Task.WhenAll(saving,sending,Lapse?.Complete()??Task.CompletedTask);
         }
     }
 }

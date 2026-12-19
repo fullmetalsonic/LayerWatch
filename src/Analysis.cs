@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Windows;
 using System.Windows.Media.Imaging;
 
@@ -16,11 +17,11 @@ internal record Region(double X,double Y,double W,double H)
     }
 }
 
-internal record Reading(float Risk,float? Light,float? Standard,bool Focused,bool Moved,bool Early,int View=0,string? Reason=null,Texture? Pattern=null,bool ShiftHeld=false,string? Kind=null)
+internal record Reading(float Risk,float? Light,float? Standard,bool Focused,bool Moved,bool Early,int View=0,string? Reason=null,Texture? Pattern=null,bool ShiftHeld=false,string? Kind=null,Physical Evidence=Physical.None)
 {
     [System.Text.Json.Serialization.JsonIgnore]
     public string Signals=>string.Join(" · ",System.Linq.Enumerable.Where(new[]{
-        ShiftHeld?"위치 변화 지속":Moved?"이동 의심":"",
+        Evidence switch { Physical.Carried=>"노즐과 동반 이동",Physical.Blob=>"노즐 아래 뭉침",Physical.Displaced=>"출력물 위치 이탈",Physical.Tracking=>"노즐 아래 추적 중",_=>ShiftHeld?"위치 변화 지속":Moved?"이동 의심":""},
         Pattern switch {Texture.Repeating=>"규칙 반복",Texture.Growing=>"불규칙 선 증가",Texture.Pending=>"패턴 확인 중",Texture.Unknown=>"반복 미확인",_=>""},
         Kind??""},t=>t.Length!=0));
     [System.Text.Json.Serialization.JsonIgnore]
@@ -33,6 +34,7 @@ internal record Reading(float Risk,float? Light,float? Standard,bool Focused,boo
 internal sealed class Inspector(Settings options,Vision primary,Vision? secondary,Archive? archive=null,Guid profile=default)
 {
     readonly Movement tracker=new();
+    readonly NozzleWatch nozzle=new();
     readonly PatternScan patterns=new();
     readonly Vision descriptor=secondary?.Standard==true?secondary:primary;
     readonly DefectTypes types=new(secondary?.Standard==true || primary.Standard);
@@ -45,13 +47,13 @@ internal sealed class Inspector(Settings options,Vision primary,Vision? secondar
         return BitmapSource.Create(area.Width,area.Height,96,96,System.Windows.Media.PixelFormats.Bgr24,null,data,stride);
     }
     public int ExampleCount=>types.Count;
-    public void Reset(){tracker.Reset();patterns.Reset();}
+    public void Reset(){tracker.Reset();patterns.Reset();nozzle.Reset();}
 
     void Evaluate(BitmapSource image,bool zoom,bool early,List<Reading> output)
     {
         bool wide=options.Wide && !zoom;
         string? hint=null;
-        void Describe(float[] x)=>hint=types.Classify(x,early);
+        void Describe(float[] x)=>hint=types.Classify(x,early,nozzle.Current!=null);
         var a=primary.Scores(image,wide,zoom && primary==descriptor?Describe:null);
         var b=secondary?.Scores(image,wide,zoom && secondary==descriptor?Describe:null);
         if(hint!=null)
@@ -66,11 +68,13 @@ internal sealed class Inspector(Settings options,Vision primary,Vision? secondar
         }
     }
 
-    public Reading[] Check(BitmapSource image,Job job)
+    public Reading[] Check(BitmapSource image,Job job,long at=0)
     {
         bool early=options.Initial(job);
         var views=new List<Reading>();
         if(options.Pattern)patterns.Push(image);
+        var evidence=options.Motion && job.Analyzable?
+            nozzle.Check(image,options.Box,at==0?Environment.TickCount64:at):Physical.None;
         Evaluate(image,false,early,views);
         if(options.Focus || options.Motion)
         {
@@ -86,13 +90,19 @@ internal sealed class Inspector(Settings options,Vision primary,Vision? secondar
                 }
                 Evaluate(region,true,early,views);
             }
-            if(options.Motion && tracker.Check(region))
-                for(int i=0;i<views.Count;i++)views[i]=views[i] with {Moved=true,ShiftHeld=tracker.Persistent};
+            if(options.Motion && job.Analyzable)
+            {
+                bool moved=tracker.Check(region);
+                if(tracker.Displaced)evidence=Physical.Displaced;
+                for(int i=0;i<views.Count;i++)views[i]=views[i] with {
+                    Moved=moved,ShiftHeld=tracker.Persistent,Evidence=evidence};
+            }
+            else if(!job.Analyzable)Reset();
         }
         // A growing tangle on an adjacent crop has priority over a benign
         // texture. Never present a normal match alongside a physical warning.
         bool growth=views.Exists(v=>v.Pattern==Texture.Growing);
-        bool risk=growth || views.Exists(v=>v.Moved || v.Risk>=options.Threshold/100f);
+        bool risk=growth || views.Exists(v=>v.Moved || v.Evidence>=Physical.Carried || v.Risk>=options.Threshold/100f);
         for(int i=0;i<views.Count;i++)
         {
             var v=views[i];
@@ -112,7 +122,12 @@ internal sealed class Movement
     byte[]? last,baseline;
     (int x,int y)? candidate;
     public bool Persistent {get;private set;}
-    public void Reset(){last=baseline=null;candidate=null;Persistent=false;}
+    readonly Queue<byte[]> recent=new();
+    byte[]? reference;
+    (int x,int y) translation;
+    int holds;
+    public bool Displaced=>holds>=3;
+    public void Reset(){last=baseline=reference=null;candidate=null;Persistent=false;recent.Clear();holds=0;}
     public bool Check(BitmapSource region)
     {
         int w=region.PixelWidth,h=region.PixelHeight;
@@ -129,6 +144,21 @@ internal sealed class Movement
     }
     internal bool Track(byte[] gray)
     {
+        if(reference!=null)
+        {
+            if(Registered(reference,gray,translation))holds++;
+            else {reference=null;holds=0;}
+        }
+        if(recent.Count==5)
+        {
+            var anchor=recent.Dequeue();
+            if(reference==null && last!=null && Find(last,gray) is {} delta &&
+                Registered(anchor,gray,delta) && recent.All(f=>Unchanged(anchor,f)))
+            {
+                reference=anchor;translation=delta;holds=1;
+            }
+        }
+        recent.Enqueue(gray);
         var prev=last;
         last=gray;
         Persistent=false;
@@ -143,6 +173,52 @@ internal sealed class Movement
         candidate=Find(prev,gray);
         baseline=candidate!=null?prev:null;
         return candidate!=null;
+    }
+    // A free part can slide without following the nozzle. Require a stable
+    // before-view, a translated textured patch, an exposed old footprint and
+    // stationary landmarks around it. A global pan must fail registration.
+    static bool Unchanged(byte[] a,byte[] b)
+    {
+        int changed=0;
+        for(int i=0;i<a.Length;i++)if(Math.Abs(a[i]-b[i])>24)changed++;
+        return changed<a.Length/50;
+    }
+    static bool Registered(byte[] a,byte[] b,(int x,int y) d)
+    {
+        if(Math.Abs(d.x)+Math.Abs(d.y)<4)return false;
+        int shift=d.y*W+d.x;
+        int moved=0,still=0,cleared=0,filled=0,other=0;
+        int left=W,right=0,top=H,bottom=0;
+        for(int y=2;y<H-2;y++)
+        for(int x=2;x<W-2;x++)
+        {
+            int i=y*W+x;
+            bool edge=Math.Abs(a[i]-a[i-1])+Math.Abs(a[i]-a[i-W])>52;
+            int diff=Math.Abs(a[i]-b[i]);
+            if(diff<32)continue;
+            bool source=x+d.x>=0 && x+d.x<W && y+d.y>=0 && y+d.y<H && Math.Abs(a[i]-b[i+shift])<14;
+            bool dest=x-d.x>=0 && x-d.x<W && y-d.y>=0 && y-d.y<H && Math.Abs(b[i]-a[i-shift])<14;
+            if(!source && !dest)other++;
+            if(source && edge)
+            {
+                moved++;left=Math.Min(x,left);right=Math.Max(x,right);top=Math.Min(y,top);bottom=Math.Max(y,bottom);
+            }
+            if(source && Math.Abs(b[i]-b[i-1])+Math.Abs(b[i]-b[i-W])<12)cleared++;
+            if(dest && Math.Abs(a[i]-a[i-1])+Math.Abs(a[i]-a[i-W])<12)filled++;
+        }
+        if(moved<45 || other>100 || cleared<32 || filled<32 ||
+           right-left<7 || bottom-top<6 || right-left>=W*.68 || bottom-top>=H*.7 || top<=5)return false;
+        // Count only landmarks outside both the old and the new footprint.
+        for(int y=2;y<H-2;y++)
+        for(int x=2;x<W-2;x++)
+        {
+            if(x>=left+Math.Min(0,d.x)-2 && x<=right+Math.Max(0,d.x)+2 &&
+               y>=top+Math.Min(0,d.y)-2 && y<=bottom+Math.Max(0,d.y)+2)continue;
+            int i=y*W+x;
+            if(Math.Abs(a[i]-a[i-1])+Math.Abs(a[i]-a[i-W])>52 && Math.Abs(a[i]-b[i])<14 &&
+               Math.Abs(a[i-1]-b[i-1])<14 && Math.Abs(a[i-W]-b[i-W])<14)still++;
+        }
+        return still>=40;
     }
     internal static bool Shifted(byte[] prev,byte[] now)=>Find(prev,now)!=null;
     static (int x,int y)? Find(byte[] prev,byte[] now)

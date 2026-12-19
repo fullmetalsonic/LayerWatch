@@ -5,13 +5,14 @@ using System.Windows.Media.Imaging;
 
 namespace LayerWatch;
 
-internal enum Route { None, Light, Standard, Together, Fast, Selected }
+internal enum Route { None, Light, Standard, Together, Fast, Selected, Nozzle, Displaced }
 internal record Decision(Reading Reading,Route Route,int Count,int Required)
 {
     public bool Triggered=>Count>=Required && Route!=Route.None;
     public string Name=>Route switch
     {
         Route.Light=>"Light 지속",Route.Standard=>"Standard 지속",Route.Together=>"동시 감지",
+        Route.Nozzle=>Reading.Evidence==Physical.Blob?"노즐 뭉침":"노즐 동반 이탈",Route.Displaced=>"베드 이탈",
         Route.Fast=>"동시 고위험",Route.Selected=>"단일 모델",_=>"집중 관찰"
     };
     public string Reason=>$"{Name} · {Count}회 연속";
@@ -30,7 +31,7 @@ internal sealed class Hybrid(Settings settings)
 {
     // A tile can contribute once to each rule per camera frame. Activity in
     // another tile, or the other network, never completes this tile's streak.
-    sealed class Counters {public int Light,Standard,Both,Fast,Selected;}
+    sealed class Counters {public int Light,Standard,Both,Fast,Selected,Nozzle,Displaced;}
     readonly Dictionary<int,Counters> streaks=new();
     public void Clear()=>streaks.Clear();
     public Decision? Next(Reading[] views,Func<Reading,bool> suppress)
@@ -48,6 +49,11 @@ internal sealed class Hybrid(Settings settings)
                 if(counter==0)return;
                 var candidate=new Decision(view,route,counter,target);
                 if(candidate.BetterThan(current))current=candidate;
+            }
+            if(settings.Motion)
+            {
+                Track(ref c.Nozzle,view.Evidence is Physical.Carried or Physical.Blob,2,Route.Nozzle);
+                Track(ref c.Displaced,view.Evidence==Physical.Displaced,2,Route.Displaced);
             }
             if(suppress(view))streaks.Remove(view.View);
             else if(settings.Dual)
@@ -126,7 +132,7 @@ internal sealed class RepeatProtection(Settings settings)
     {
         lock(gate)
         {
-            if(now.Moved || now.Pattern==Texture.Growing || until==0 || at>=until || fingerprint==null)return false;
+            if(now.Evidence>=Physical.Carried || now.Moved || now.Pattern==Texture.Growing || until==0 || at>=until || fingerprint==null)return false;
             var old=views.FirstOrDefault(r=>r.View==now.View);
             if(old==null || !Similar(scene,fingerprint))return false;
             int Mask(Reading r)

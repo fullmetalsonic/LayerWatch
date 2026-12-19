@@ -141,13 +141,15 @@ internal static partial class Program
         Update? result=null;
         var archive=TestArchive();
         int initial=archive.List().Count;
-        var session=new WatchSession(rec,new Settings(), u=>{
+        var opts=new LapseOptions(true,Destination:Path.GetDirectoryName(archive.Folder)!,Key:Guid.NewGuid());
+        var session=new WatchSession(rec,new Settings(Timelapse:opts), u=>{
             if(u.Alert) {result=u;timeout.CancelAfter(10500);}
         },_=>{},_=>{},store:archive){Armed=true};
         try {await session.Run(print,model,timeout.Token);}
         catch(OperationCanceledException) when(timeout.IsCancellationRequested){}
         Check(result?.Job?.Paused==true && result.Count==2 && result.Needed==2 && result.Analysis?.Reason=="동시 고위험 · 2회 연속" && rec.Sent==1,"MJPEG playback to local inference, pause and status confirmation");
         Check(archive.List().Count==initial+1,"saved evidence");
+        Check(new FilmLibrary(archive,opts).List().Single().Frames.Any(m=>m.Event=="불량 감지"),"recording does not prevent simulated pause or marker");
         var saved=archive.List()[0];
         Check(File.Exists(archive.PathOf(saved,".jpg")) && saved.Scores is {Light:not null,Standard:not null,Early:true},"dual photo and incident");
         var avi=File.ReadAllBytes(archive.PathOf(saved,".avi"));
@@ -257,12 +259,17 @@ internal static partial class Program
             try {Pair(path).GetAwaiter().GetResult();return 0;}
             catch(Exception ex){Console.WriteLine("Pairing stopped: "+ex.GetType().Name);return 1;}
         }
+        if(args.Length>1 && args[0]=="--replay-clips"){ReplayClips(args[1..]).GetAwaiter().GetResult();return 0;}
+        if(args is ["--v16"]){V16().GetAwaiter().GetResult();return 0;}
+        if(args is ["--codec"]){Codec();return 0;}
+        if(args is ["--films"]){TestFilms().GetAwaiter().GetResult();return 0;}
         UpdateTests().GetAwaiter().GetResult();
         V11().GetAwaiter().GetResult();
         if(args is ["--screens",var folder,var photo]){Screens(folder,photo);return 0;}
         Rules().GetAwaiter().GetResult();
         V12().GetAwaiter().GetResult();
-        V14();
+        V14();V16().GetAwaiter().GetResult();
+        Codec();TestFilms().GetAwaiter().GetResult();
         Patterns();
         if(args.Length==2)Learning(File.ReadAllBytes(args[1]),File.ReadAllBytes(args[0]));
         V13(args.Length>0?File.ReadAllBytes(args[0]):[]).GetAwaiter().GetResult();

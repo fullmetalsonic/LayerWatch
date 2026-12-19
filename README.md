@@ -4,7 +4,7 @@
 
 Windows PC에서 3D 프린터 영상을 로컬 AI로 분석합니다. 한 대는 상세 화면으로, 여러 대는 한 화면에 모아 볼 수 있습니다. 불량 징후가 이어지면 알림을 보내거나 지원 기기의 출력을 일시정지할 수 있습니다.
 
-**[Windows x64 포터블 ZIP 다운로드](https://github.com/fullmetalsonic/LayerWatch/releases/download/v1.4.0/LayerWatch-1.4.0-win-x64.zip)** · [정식 릴리스](https://github.com/fullmetalsonic/LayerWatch/releases/latest) · [한국어 사용법](사용법.txt) · [빌드와 검증](BUILD.md)
+**[Windows x64 정식 릴리스 및 다운로드](https://github.com/fullmetalsonic/LayerWatch/releases/latest)** · [한국어 사용법](사용법.txt) · [빌드와 검증](BUILD.md)
 
 ## 시작하기
 
@@ -20,10 +20,30 @@ Windows PC에서 3D 프린터 영상을 로컬 AI로 분석합니다. 한 대는
 | Klipper / Moonraker | Moonraker 주소, 필요한 경우 API 키, 카메라 주소 | pause_resume 설정 필요 |
 | 일반 네트워크 카메라 | HTTP(S) MJPEG 또는 JPEG 직접 주소 | 알림과 기록만 지원 |
 
+## Auto · 출력 연동 감시
+
+기기 상세 화면에서 **Auto**를 켜면 프린터가 보고한 작업 상태에 따라 감시합니다. Flash Studio와 모바일 앱, 프린터 본체에서 시작한 작업 모두 해당합니다. 진행 중인 작업도 감시하고, 일시정지 중에는 판정을 쉽니다. 완료·취소하면 영상을 마무리하고 다음 출력을 기다립니다. LayerWatch를 트레이에 두고 PC가 절전 상태로 들어가지 않도록 하세요.
+
+Auto를 끄면 미리보기로 전환합니다. 수동 감시는 한 작업만 감시합니다. **불량 감지 시 자동 일시정지**는 별도로 설정하세요. 카메라만 연결하면 Auto를 사용할 수 없습니다.
+
+## v1.6 출력물 이탈과 노즐 뭉침
+
+**감시 설정 → 출력물 이탈과 노즐 뭉침 추적**을 켜면 AI 점수와 별도로 움직임을 판정합니다. 고정된 배경을 기준으로 출력물이 옮겨진 뒤 원래 자리가 비거나, 노즐 아래 변형되는 덩어리가 헤드와 함께 여러 번 방향을 바꾸면 재확인합니다. 두 번 연속 조건을 충족하면 자동 정지 모드에서는 일시정지를 요청합니다. 알림 전용과 카메라 전용은 프린터에 명령을 보내지 않습니다.
+
+기존 움직임 추적 설정이 이어집니다. 어두운 물체와 밝은 베드의 경계가 잘 보이는 고정 카메라에 적합합니다. 작은 이탈, 배경과 비슷한 색, 가림, 움직이는 베드에서는 놓치거나 잘못 감지할 수 있습니다. 처음에는 알림 전용으로 확인하세요.
+
+개인 학습은 분류별로 작업과 시간대를 나누어 최대 24장씩 비교합니다. 동일 파일은 한 표만 주며 상충하는 분류는 투표에서 뺍니다. 노즐 아래 윤곽이 보이면 이탈과 뭉침을 함께 비교할 수 있습니다. 사진 유사도만으로 정지하지 않습니다.
+
+## v1.5 타임랩스와 학습 자료
+
+**타임랩스 → 촬영 설정**에서 자동 촬영을 켜고 기기별 저장 폴더, 5·10·30·60초 또는 레이어별 촬영, 재생 속도와 보관 한도를 지정하세요. 기본은 10초 간격, 30fps, 30일, 10GB입니다. 감시 중인 작업이 끝나면 Windows Media Foundation으로 H.264 MP4를 생성하고 검증합니다. 실행 파일과 함께 `LayerWatch.Video.dll`을 보관하세요.
+
+감지와 고득점 장면을 먼저 검토하고 전체 정상 또는 구간별로 직접 분류할 수 있습니다. **학습 자료 관리**에서 분류한 사진과 JSON을 내보냅니다. 학습 후보는 별도의 1024MB 한도로 관리합니다. 사용자가 분류한 사진은 기기별 사례 비교에 반영됩니다. 모델 가중치는 변경되지 않습니다.
+
 ## 감시 기능과 한계
 
 - Light와 Standard 두 모델의 점수와 감지 지속 시간을 함께 봅니다. 자이로이드처럼 반복되는 무늬와 새로 늘어나는 불규칙한 선을 비교해 오탐을 줄입니다.
-- 위치 변화가 지속되면 베드 이탈 가능성을 알립니다. 확대 영역에서 스파게티, 압출 부족, 첫층 이상 후보도 표시합니다. 위치 변화나 보조 분류만으로 출력이 멈추지는 않습니다.
+- 위치 변화가 지속되면 베드 이탈 가능성을 알립니다. 확대 영역에서 스파게티, 압출 부족, 첫층 이상 후보도 표시합니다. 단순한 위치 변화나 보조 분류만으로 출력이 멈추지는 않습니다.
 - 첫층 이상은 공개 자료 확대 시험에서 2건 모두 놓쳤습니다. 베드 이동, 가림, 반사도 판정에 영향을 줍니다. 감시 결과에 오탐과 누락이 있을 수 있습니다. [검증 조건과 결과](BUILD.md)를 확인하세요.
 - 여러 장치를 2·4·6·9분할과 페이지로 표시합니다. 보이지 않는 페이지도 계속 감시합니다. 모의 장치 10대로 화면 전환과 기기별 정지 요청을 검증했습니다. 실제 처리량은 PC와 카메라 환경에 따라 달라집니다.
 
@@ -45,7 +65,7 @@ Windows PC에서 3D 프린터 영상을 로컬 AI로 분석합니다. 한 대는
 
 LayerWatch monitors one or more 3D printers from a Windows PC. It analyzes camera images locally and can notify you or pause a supported printer when signs of a print failure persist. **The app interface is in Korean.** The setup steps below include the Korean button labels.
 
-**[Download the Windows x64 portable ZIP](https://github.com/fullmetalsonic/LayerWatch/releases/download/v1.4.0/LayerWatch-1.4.0-win-x64.zip)** · [Latest release](https://github.com/fullmetalsonic/LayerWatch/releases/latest) · [Korean manual](사용법.txt) · [Build and test notes in Korean](BUILD.md)
+**[Latest Windows x64 release and downloads](https://github.com/fullmetalsonic/LayerWatch/releases/latest)** · [Korean manual](사용법.txt) · [Build and test notes in Korean](BUILD.md)
 
 ### Connect your first printer
 
@@ -61,13 +81,31 @@ LayerWatch monitors one or more 3D printers from a Windows PC. It analyzes camer
 | Klipper with Moonraker | Moonraker base URL, an API key if required, and a camera stream or snapshot URL. | Requires `pause_resume` and valid print progress |
 | Network camera | Direct HTTP or HTTPS MJPEG stream or JPEG snapshot URL. RTSP, WebRTC and HLS are unsupported. | Alerts and records only |
 
+### Auto monitoring
+
+Switch **Auto** on in the printer detail view to follow jobs started from Flash Studio, the mobile app or the printer itself. LayerWatch checks the connected printer for job status. It joins prints already in progress, suspends analysis during a pause and waits for the next job after completion or cancellation. Leave LayerWatch running in the system tray and keep the PC awake.
+
+Switching Auto off returns to preview. Manual monitoring covers one job. Automatic pause on failure is a separate setting. Standalone cameras cannot report print status, so Auto is unavailable for these connections.
+
+### Detachment and nozzle buildup in v1.6
+
+With motion tracking enabled, LayerWatch checks for a displaced part against fixed landmarks and for a changing mass that repeatedly follows the print head. Two consecutive confirmations can request a pause even at a low AI score. Alert-only mode and standalone cameras never send printer commands. Existing motion preferences carry over. Use a fixed camera with a clear view of both sides of the nozzle and good contrast against the bed. Occlusion, moving beds and low contrast can cause missed detections or false alarms.
+
+Local comparison samples up to 24 images per label across jobs and time. Duplicate files get one vote and contradictory copies are excluded from voting. A visible protrusion can prompt a combined detachment and buildup hint. Image similarity alone cannot request a pause.
+
+### Timelapse and training data in v1.5
+
+Open **타임랩스 → 촬영 설정** (Timelapse → Recording settings) to enable recording and choose a destination per device. Choose capture every 5, 10, 30 or 60 seconds or on layer changes. The default is 10 seconds at 30 fps with a 30-day, 10 GB video limit. Keep `LayerWatch.Video.dll` beside the executable. The app uses Windows Media Foundation to encode H.264 MP4 files and checks the decoded frame count before removing temporary frames.
+
+Use the timeline to review alerts and high scores. Label a frame, a range of suggested samples or all remaining candidates as normal after reviewing them. **학습 자료 관리** (Training data) exports labeled JPEGs and JSON. These examples are kept separately with a 1024 MB default limit and used for local comparison. Model weights do not change.
+
 ### How to interpret alerts
 
 The Light and Standard models score each image. With the default settings, either model can trigger a detection at 85% for five consecutive checks in the same region. Both models together can trigger it at 75% for three checks or 90% for two. **These scores are model outputs, not measured failure probabilities.**
 
 LayerWatch compares repeating infill such as gyroid with newly accumulating irregular strands. When a repeating pattern is stable and there are no early-print, movement or tangling warnings, the single-model rule requires eight checks. The two-model rules stay active.
 
-Persistent movement can indicate a detached print. A separate classifier can flag possible spaghetti, under-extrusion and first-layer defects in the selected region. Movement and these additional labels are advisory only. The classifier missed both first-layer examples in a small evaluation using cropped public images. Moving beds, reflections and occlusion can also cause false alarms or missed failures.
+Persistent movement can indicate a detached print. A separate classifier can flag possible spaghetti, under-extrusion and first-layer defects in the selected region. A single movement warning and these additional labels are advisory only. The classifier missed both first-layer examples in a small evaluation using cropped public images. Moving beds, reflections and occlusion can also cause false alarms or missed failures.
 
 ### Multiple printers and privacy
 

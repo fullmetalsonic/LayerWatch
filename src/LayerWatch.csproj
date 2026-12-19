@@ -12,14 +12,18 @@
     <SatelliteResourceLanguages>ko;en</SatelliteResourceLanguages>
     <DebugType Condition="'$(Configuration)'=='Release'">none</DebugType>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
-    <Version>1.4.0</Version>
+    <Version>1.6.0</Version>
     <Description>3D 프린터 로컬 AI 출력 감시</Description>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="LayerWatch.Tests"/>
+    <Content Include="$(IntermediateOutputPath)video\LayerWatch.Video.dll" Link="LayerWatch.Video.dll" CopyToOutputDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
     <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="1.23.2"/>
     <Content Include="Models\**\*" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\Notices\**\*" Link="Notices\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
+  <Target Name="BuildMovieCodec" BeforeTargets="PrepareForBuild" Inputs="Movie.cpp;BuildVideo.cmd" Outputs="$(IntermediateOutputPath)video\LayerWatch.Video.dll">
+    <Exec Command="BuildVideo.cmd &quot;$(IntermediateOutputPath)video&quot;"/>
+  </Target>
 </Project>

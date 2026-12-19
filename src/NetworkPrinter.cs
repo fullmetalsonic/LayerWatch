@@ -77,6 +77,7 @@ internal sealed class NetworkPrinter : IConnectedPrinter
     static void Check(HttpResponseMessage response,bool video)
     {
         if(response.IsSuccessStatusCode)return;
+        if(!video && (int)response.StatusCode>=500)throw new IOException("프린터 서버가 일시적으로 응답하지 않습니다.");
         if(response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
             throw new InvalidDataException(video?"카메라 접근 거부 · 사용자 이름과 암호를 확인하세요.":
                 "서버 접근 거부 · API 키와 상태 조회 권한을 확인하세요.");

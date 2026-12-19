@@ -8,7 +8,8 @@ using System.Text.RegularExpressions;
 
 namespace LayerWatch;
 
-internal sealed record Incident(string Id,DateTimeOffset Time,string Result,Reading? Scores,string Label="",Guid Profile=default)
+internal sealed record Incident(string Id,DateTimeOffset Time,string Result,Reading? Scores,string Label="",Guid Profile=default,
+    Guid Film=default,int FrameIndex=-1)
 {
     public static Incident Create(string result,Reading? scores,DateTimeOffset time) =>
         new("LW13_"+time.ToString("yyyyMMdd_HHmmss_fff")+"_"+Guid.NewGuid().ToString("N")[..8],time,result,scores);
@@ -20,11 +21,14 @@ internal sealed class Archive(string root)
 {
     public static Archive Local=>Storage.Default.Records;
     internal string Folder=>root;
+    readonly Lazy<Archive> samples=new(()=>new(Path.Combine(root,"Training")));
+    public Archive Training=>samples.Value;
     readonly object gate=new();
     static readonly Regex validName=new(@"\ALW1[123]_\d{8}_\d{6}_\d{3}_[a-f0-9]{8}\z");
     public int Revision {get;private set;}
     public const string Normal="정상 · 오탐";
-    public static readonly string[] Tags=["",Normal,"스파게티","첫층 안착 불량","출력물 이탈","기타 불량","압출 부족","들뜸 · 휨","레이어 밀림","실 끌림","필라멘트 뭉침"];
+    public static readonly string[] Tags=["",Normal,"스파게티","첫층 안착 불량","출력물 이탈","기타 불량","압출 부족","들뜸 · 휨","레이어 밀림","실 끌림","필라멘트 뭉침","정상 · 자이로이드","정상 · 그리드","정상 · 서포트"];
+    internal static bool IsNormal(string tag)=>tag.StartsWith("정상 · ",StringComparison.Ordinal);
     public string PathOf(Incident item,string ext)
     {
         if(!validName.IsMatch(item.Id) || ext is not (".jpg" or ".json" or ".avi"))throw new InvalidDataException();
@@ -87,6 +91,7 @@ internal sealed class Archive(string root)
             Prune(settings,jpeg.Length+meta.Length);
             using(var f=new FileStream(PathOf(item,".json"),FileMode.CreateNew,FileAccess.Write)) f.Write(meta);
             using(var f=new FileStream(PathOf(item,".jpg"),FileMode.CreateNew,FileAccess.Write)) f.Write(jpeg);
+            if(item.Label!="")Revision++;
         }
     }
     public void AddClip(Incident item,IReadOnlyList<Shot> frames,int w,int h,Settings settings)

@@ -127,6 +127,8 @@ internal static partial class Program
         var prefs=new Preferences(new(),new(),frame,0);
         var update=System.Threading.Tasks.Task.FromResult(new ReleaseResult("1.5.0","새 버전이 있습니다. 릴리스 페이지에서 내려받으세요.",true));
         Render(new UpdateWindow(()=>update,update),"updates");
+        var comparisonFile=Path.Combine(Path.GetDirectoryName(image)!,"second.jpg");
+        if(File.Exists(comparisonFile))FilmScreens(Render,bytes,File.ReadAllBytes(comparisonFile));
         Render(prefs,"settings");
         prefs.Pages.SelectedIndex=1;Render(prefs,"storage");
         prefs.Pages.SelectedIndex=2;Render(prefs,"phone");

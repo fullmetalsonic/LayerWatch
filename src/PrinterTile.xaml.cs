@@ -39,8 +39,9 @@ public partial class PrinterTile : UserControl
         Pill.Background=flag?orange:view.Armed?mint:gray;
         Shell.BorderBrush=flag?Brushes.DarkOrange:gray;
         Mode.Text=view.Mode=="카메라 전용"?view.Mode:view.Mode+"  ·  "+view.TypeName;
-        Mode.ToolTip=Mode.Text;
-        Empty.Text=view.Connected?"영상 대기":"연결 안 됨";
+        if(view.FilmStatus.Text.Contains("촬영 중"))Mode.Text+="  ·  녹화";
+        Mode.ToolTip=Mode.Text+"  "+view.FilmStatus.Text;
+        Empty.Text=view.Waiting?"출력 시작 대기":view.Retrying?"자동 연결 대기":view.Connected?"영상 대기":"연결 안 됨";
         JobName.Text=u?.Stale==true?"마지막 수신값 · 재연결 중":u?.Job?.CameraOnly==true?"카메라 영상":u?.Job?.Ended==true?
             u.Job.Label:u?.Job==null?view.Hint.Text:view.JobName.Text;
         JobName.ToolTip=JobName.Text;
@@ -51,8 +52,8 @@ public partial class PrinterTile : UserControl
         Warning.Text=view.Unread?view.LastAlert:u?.Message;
         Warning.ToolTip=Warning.Text;
         Notice.Visibility=flag?Visibility.Visible:Visibility.Collapsed;
-        Toggle.Content=view.Busy?"연결 처리 중":!view.Connected?"연결 설정":view.Armed?"감시 중지":"감시 시작";
-        Toggle.ToolTip=view.Armed?"이 기기의 감시만 끕니다. 출력은 계속됩니다.":view.Mode;
+        Toggle.Content=view.Busy?"연결 처리 중":!view.Connected?"연결 설정":view.Waiting?"대기 해제":view.Armed?"감시 중지":"감시 시작";
+        Toggle.ToolTip=view.Automatic && view.Armed?"이 기기의 Auto를 끕니다. 출력은 계속됩니다.":view.Armed?"이 기기의 감시만 끕니다. 출력은 계속됩니다.":view.Mode;
         Toggle.IsEnabled=!view.Busy;
         Toggle.Background=view.Armed || !view.Connected?gray:blue;
         Toggle.Foreground=view.Armed || !view.Connected?Brushes.DarkSlateGray:Brushes.White;

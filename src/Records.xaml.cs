@@ -21,6 +21,7 @@ public partial class Records:Window
     {
         store=archive;protection=grace;
         InitializeComponent();
+        if(Path.GetFileName(archive.Folder)=="Training")Caption.Text="학습 자료";
         Height=Math.Min(Height,SystemParameters.WorkArea.Height-10);
         TagList.ItemsSource=Archive.Tags.Select(tag=>tag==""?"미분류 · 자동 정리 대상":tag);
         timer.Tick+=(_,_)=>{if(Seek.Value>=Seek.Maximum)Pause();else Seek.Value++;};
@@ -80,7 +81,7 @@ public partial class Records:Window
         while(pos+8<=bytes.Length && bytes[pos..].StartsWith("00dc"u8))
         {
             int n=BinaryPrimitives.ReadInt32LittleEndian(bytes[(pos+4)..]);
-            if(n is <4 or >2000000 || video.Count>=128)throw new InvalidDataException();
+            if(n is <4 or >2000000 || video.Count>=256)throw new InvalidDataException();
             video.Add(bytes.Slice(pos+8,n).ToArray());
             pos+=8+n+(n&1);
         }
@@ -111,9 +112,9 @@ public partial class Records:Window
         {
             var label=Archive.Tags[TagList.SelectedIndex];
             store.Label(item,label);
-            bool feedback=protection?.Mark(item.Id,label==Archive.Normal)==true;
+            bool feedback=protection?.Mark(item.Id,Archive.IsNormal(label))==true;
             Reload(item.Id);
-            if(feedback && label==Archive.Normal)
+            if(feedback && Archive.IsNormal(label))
             {
                 Info.Text="오탐 등록 완료 · 직접 재개하면 같은 장면의 재정지를 60초 유예합니다.";
                 return;

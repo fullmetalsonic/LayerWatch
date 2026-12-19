@@ -6,7 +6,7 @@
    <Button Content="학습 자료 내보내기" Click="Export" DockPanel.Dock="Right"/>
    <Button Content="폴더 열기" Click="Folder" DockPanel.Dock="Right" Margin="0,0,8,0"/>
    <Button Content="새로고침" Click="RefreshClick" DockPanel.Dock="Right" Margin="0,0,8,0"/>
-   <TextBlock Text="감지 기록" FontSize="21" FontWeight="Bold"/>
+   <TextBlock Name="Caption" Text="감지 기록" FontSize="21" FontWeight="Bold"/>
   </DockPanel>
   <StackPanel DockPanel.Dock="Bottom" Margin="0,12,0,0">
    <TextBlock Name="Info" Foreground="#285490" TextWrapping="Wrap" FontWeight="SemiBold"/>

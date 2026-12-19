@@ -76,7 +76,8 @@ internal static partial class Program
         public int Requests,Commands;
         public volatile int Failed=-1;
         public volatile int Defect=-1;
-        public readonly int[] Reads=new int[12];
+        public readonly int[] Reads=new int[12],Photos=new int[12];
+        public volatile string? FirstStatus;
         public readonly int[] Pauses=new int[12];
         public string Base(int i)=>$"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/{i}/";
         public FleetServer(byte[] healthy,byte[] failure)
@@ -132,7 +133,8 @@ internal static partial class Program
                     if(action=="api/job" && request[0]=="POST")Interlocked.Increment(ref Pauses[i]);
                 }
                 if(action=="api/job" && request[0]=="GET")Interlocked.Increment(ref Reads[i]);
-                string state=Pauses[i]>0?"Paused":"Printing";
+                if(video)Interlocked.Increment(ref Photos[i]);
+                string state=Pauses[i]>0?"Paused":i==0?FirstStatus??"Printing":"Printing";
                 string json=action switch {
                     "api/version"=>"{\"server\":\"2.0\",\"text\":\"OctoPrint 2.0\"}",
                     "api/printer"=>"{\"temperature\":{\"tool0\":{\"actual\":212},\"bed\":{\"actual\":60}}}",
@@ -177,16 +179,59 @@ internal static partial class Program
                 new ServerProfile(LinkType.OctoPrint,url,"demo",url+"photo");
             store.Remember(new(null,"",link,Guid.NewGuid(),i switch {
                 0=>"작업실 · 1호기",1=>"시제품 · 2호기",2=>"상부 카메라",_=>$"프린터 {i+1}"}));
-            store.SaveSettings(new(AutoPause:i==0,Clips:false));
+            store.SaveSettings(new(AutoPause:i==0,Clips:false,Timelapse:i==0?new LapseOptions(true,5):null));
             var view=window.AddView(store);
             views.Add(view);
             view.StartSaved(false);
         }
+        server.FirstStatus="Operational";
+        server.Failed=0;
         Add(0);
         window.ShowDetail(views[0]);
+        var first=views[0];
+        Wait(()=>first.Retrying,"offline saved printer stays in Auto");
+        server.Failed=-1;
+        first.RetrySaved();
+        Wait(()=>first.Waiting && first.Latest==null,"auto idle status only");
+        Check(server.Photos[0]==0 && first.Automatic && first.Armed && first.AutoPause.IsChecked==true,"saved Auto waits without opening camera");
+        render(window,"auto-wait");
+        server.FirstStatus="Printing";
         Wait(()=>views[0].Last?.Score!=null,"single printer analyses");
         Check(!window.IsWall && window.All.Visibility==Visibility.Collapsed && views[0].Armed,"solo mode");
         render(window,"single");
+        server.FirstStatus="Paused";
+        Wait(()=>first.Last?.Job?.Paused==true && first.Last.Score==null,"paused suspends AI and never resumes printer");
+        server.FirstStatus="Printing";
+        Wait(()=>first.Last?.Score!=null,"resume after pause");
+        server.FirstStatus="Operational";
+        Wait(()=>first.Waiting && first.Latest==null && first.Last?.Score==null,"finished returns to idle");
+        var library=new FilmLibrary(root.Records,root.Read().Film);
+        Wait(()=>library.List().Count==1 && library.Pending().Length==0,"auto job closed and verified MP4");
+        int photos=server.Photos[0],polls=server.Reads[0];
+        Wait(()=>server.Reads[0]>polls,"polls while idle");
+        Check(server.Photos[0]==photos && server.Commands==0,"idle camera stopped without controls");
+        server.FirstStatus="Printing";
+        Wait(()=>first.Last?.Score!=null && !first.Waiting,"new job starts automatically");
+        Wait(()=>library.Pending().Length==1,"new job opens its own timelapse");
+        void Switch(bool on)
+        {
+            first.AutoWatch.IsChecked=on;
+            first.AutoWatch.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
+        }
+        Switch(false);
+        Wait(()=>!first.Armed && !first.Busy && first.Latest!=null && first.Last?.Score==null,"switch off while printing");
+        Check(!root.Read().AutoStart && root.Read().AutoPause && server.Commands==0,"Auto off independent from auto pause");
+        Click(first.Action);
+        Wait(()=>first.Armed && first.Last?.Score!=null,"one manual job");
+        server.FirstStatus="Operational";
+        Wait(()=>!first.Armed && first.Options.IsEnabled,"manual ends on completion");
+        server.FirstStatus="Printing";
+        Wait(()=>first.Last?.Job?.Running==true,"preview sees next print");
+        Check(!first.Armed && first.Last?.Score==null,"manual stays off for following job");
+        Switch(true);
+        Wait(()=>first.Armed && first.Last?.Score!=null,"switch on during an existing print");
+        Check(root.Read().AutoStart && server.Commands==0,"toggle persisted and never controls printer");
+        server.FirstStatus=null;
         Add(1);
         window.ShowWall();
         Wait(()=>views[1].Last?.Score!=null,"dual camera stream");
@@ -202,6 +247,7 @@ internal static partial class Program
         window.ShowWall();
         Wait(()=>views.All(v=>v.Last?.Score!=null),"4 concurrent real inference paths");
         Check(!views[2].AutoPause.IsEnabled && views[2].Last!.Job!.CameraOnly && views[0].AutoPause.IsChecked==true,"mixed camera and controller isolation");
+        Check(!views[2].AutoWatch.IsEnabled && !views[2].Automatic,"camera alone cannot arm Auto");
         render(window,"four");
         Click(views[1].Tile.FocusCard);
         Check(window.Selected==views[1] && !window.IsWall,"click through to details");

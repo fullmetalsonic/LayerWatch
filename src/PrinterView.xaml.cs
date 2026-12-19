@@ -21,6 +21,9 @@ public partial class PrinterView:UserControl
     internal bool Configured=>server!=null || Address.Text!="" || Pin.Password.Length!=0;
     internal bool Connected=>connection!=null;
     internal bool Armed=>session?.Armed==true;
+    internal bool Automatic=>AutoWatch.IsChecked==true;
+    internal bool Waiting=>Automatic && Armed && Last?.Waiting==true;
+    internal bool Retrying=>retry.IsEnabled;
     internal bool Busy=>!Action.IsEnabled;
     internal bool ReturningToGrid;
     internal bool WillArm=>bound!=null && preferences.AutoStart;
@@ -41,6 +44,7 @@ public partial class PrinterView:UserControl
     Settings preferences=new();
     volatile Mobile mobile=new();
     Frame? shown;
+    readonly DispatcherTimer retry=new(){Interval=TimeSpan.FromSeconds(15)};
     readonly DispatcherTimer cleanup=new(){Interval=TimeSpan.FromHours(1)};
     static readonly Brush blue=Brushes.RoyalBlue, good=Brushes.SeaGreen, warn=Brushes.DarkOrange;
 
@@ -58,6 +62,7 @@ public partial class PrinterView:UserControl
             try { Store.Forget(); Note("이 PC에 저장한 연결 정보를 삭제했습니다."); }
             catch { Remember.IsChecked=true; Hint.Text="저장 정보를 지울 수 없습니다. 폴더 쓰기 권한을 확인하세요."; }
         };
+        retry.Tick+=(_,_)=>RetrySaved();
         cleanup.Tick+=(_,_)=>CleanArchive();
         Labels();
         Refresh();
@@ -65,7 +70,7 @@ public partial class PrinterView:UserControl
     internal async Task Shutdown()
     {
         closing=true;
-        cleanup.Stop();
+        cleanup.Stop();retry.Stop();
         if(session!=null)session.Armed=false;
         lifetime.Cancel();
         if(run!=null)await run;
@@ -103,7 +108,9 @@ public partial class PrinterView:UserControl
     }
     internal void StartSaved(bool preview)
     {
-        if(bound!=null)_=Begin(preferences.AutoStart && !preview);
+        if(bound==null)return;
+        AutoWatch.IsChecked=!preview && preferences.AutoStart && server?.ViewOnly!=true;
+        _=Begin(preferences.AutoStart && !preview);
     }
     internal void Rename(string alias)
     {
@@ -119,6 +126,7 @@ public partial class PrinterView:UserControl
     internal void Refresh()
     {
         ModeBadge.Text=(Connected?TypeName+"   ·   ":"")+Mode+(Last?.PeriodMs>0?$"   ·   분석 주기 {Last.PeriodMs/1000d:0.##}초":"");
+        FilmStatus.Text=preferences.Film.Enabled?"타임랩스  "+(session?.Lapse?.Status??"대기"):"";
         Tile.Sync();
         host.RefreshCounts();
     }
@@ -129,6 +137,7 @@ public partial class PrinterView:UserControl
         if(connection!=null)return false;
         var picker=new ConnectionWindow(server,Alias,s=>host.Taken(s,this)){Owner=host};
         if(picker.ShowDialog()!=true)return false;
+        if(Automatic)SetAuto(false);
         Alias=picker.Alias.Text.Trim();
         host.RefreshNames();
         server=picker.Selected;
@@ -158,7 +167,9 @@ public partial class PrinterView:UserControl
         ServerTitle.Text=server?.Name??"";
         ServerNote.Text=server?.ViewOnly==true?"영상 분석과 알림만 지원합니다. 감시 시작과 종료는 직접 해 주세요.":
             "상태 조회와 영상 분석 · 연결을 해제하면 왼쪽 위에서 설정을 변경할 수 있습니다.";
-        AutoPause.IsEnabled=server?.ViewOnly!=true;
+        AutoWatch.IsEnabled=AutoPause.IsEnabled=server?.ViewOnly!=true;
+        AutoWatch.ToolTip=AutoWatch.IsEnabled?"출력 중에만 감시합니다. 끄면 미리보기로 돌아갑니다.":"카메라만 연결하면 출력 시작·완료를 확인할 수 없습니다.";
+        if(!AutoWatch.IsEnabled)AutoWatch.IsChecked=false;
         if(!AutoPause.IsEnabled)AutoPause.IsChecked=false;
         Labels();
     }
@@ -172,14 +183,27 @@ public partial class PrinterView:UserControl
         ThresholdLabel.Text=$"{Threshold.Value:0}%";
         RequiredLabel.Text=$"{Required.Value:0}회";
         Consecutive.Text=$"0 / {Required.Value:0}회";
-        OptionHint.Text=AutoPause.IsChecked==true?"일반 2초 · 집중 1초 · 재개는 직접 해 주세요.":"감지 시 알림과 사진만 남기고 출력은 계속합니다.";
+        OptionHint.Text=s.AutoPause?(s.Motion?"AI 저점수에서도 이탈·뭉침 추적 시 정지 가능":"일반 2초 · 집중 1초 · 재개는 직접 해 주세요."):"감지 시 알림과 사진만 남기고 출력은 계속합니다.";
     }
     Settings Selection()=>preferences with {
         Standard=Model.SelectedIndex==2,Dual=Model.SelectedIndex==0,Wide=Wide.IsChecked==true,
         AutoPause=server?.ViewOnly!=true && AutoPause.IsChecked==true,Threshold=(int)Threshold.Value,Required=(int)Required.Value
     };
+    async void CleanFilms()
+    {
+        var film=preferences.Film;
+        try
+        {
+            await Task.Run(()=>{
+                Store.Records.Training.Prune(film.Quota);
+                if(film.Enabled || film.Destination=="" || Directory.Exists(film.Destination))new FilmLibrary(Store.Records,film).Prune();
+            });
+        }
+        catch{if(!closing)Note("타임랩스 보관 한도 또는 저장 위치를 확인하세요.");}
+    }
     void CleanArchive()
     {
+        CleanFilms();
         try
         {
             int count=Store.Records.Prune(preferences);
@@ -190,13 +214,20 @@ public partial class PrinterView:UserControl
         catch {Note("자동 정리 실패 · 저장 폴더를 확인하세요.");}
     }
     void OpenPhotos(object sender,RoutedEventArgs e)=>new Records(Store.Records,session?.Detector.Protection){Owner=host,Title=Alias+"  ·  감지 기록"}.ShowDialog();
+    async void OpenFilms(object sender,RoutedEventArgs e)
+    {
+        var films=new Films(Store.Records,preferences.Film,FilmStatus.Text){Owner=host,Title=Alias+"  ·  타임랩스"};
+        films.ShowDialog();
+        if(films.SettingsRequested && !closing && !Busy)await Configure(3);
+    }
     async void PhoneClick(object sender,RoutedEventArgs e)=>await Configure(2);
     async void SettingsClick(object sender,RoutedEventArgs e)=>await Configure(0);
     async Task Configure(int tab)
     {
-        var dialog=new Preferences(Selection(),mobile,shown?.Image,tab,Store){Owner=host,Title=Alias+"  ·  설정"};
+        var dialog=new Preferences(Selection(),mobile,shown?.Image,tab,Store,server?.ViewOnly==true){Owner=host,Title=Alias+"  ·  설정"};
         if(dialog.ShowDialog()!=true)return;
         preferences=dialog.Options;
+        Refresh();
         mobile=dialog.Channels;
         CleanArchive();
         Note("설정 저장 · 휴대폰 알림 "+(mobile.Telegram||mobile.Ntfy?"사용":"꺼짐"));
@@ -242,13 +273,15 @@ public partial class PrinterView:UserControl
         Choose.IsEnabled=Address.IsEnabled=Pin.IsEnabled=Remember.IsEnabled=SearchButton.IsEnabled=!connected && !busy;
         ConnectButton.IsEnabled=Action.IsEnabled=!busy;
         OptionsButton.IsEnabled=PhoneButton.IsEnabled=!busy;
+        AutoWatch.IsEnabled=!busy && server?.ViewOnly!=true;
         bool active=session?.Armed==true;
         Options.IsEnabled=!active && !busy;
         ConnectButton.Content=connected?"연결 해제":"연결 확인";
         Credentials.Visibility=connected && !busy?Visibility.Collapsed:Visibility.Visible;
         Choose.Visibility=connected?Visibility.Collapsed:Visibility.Visible;
-        Action.Content=busy?"잠시 기다려 주세요":active?"감시 중지":"감시 시작";
-        Action.Background=active?new SolidColorBrush(Color.FromRgb(159,53,44)):(Brush)FindResource("Blue");
+        Action.Content=busy?"처리 중":active?(Waiting?"대기 해제":Automatic?"감시 중지 · Auto 끄기":"감시 중지"):Retrying?"다시 연결":"감시 시작";
+        Action.ToolTip=Automatic && active?"Auto를 끄고 미리보기로 돌아갑니다. 프린터는 계속 출력합니다.":"이 기기의 수동 감시를 시작하거나 중지합니다.";
+        Action.Background=active && !Waiting?new SolidColorBrush(Color.FromRgb(159,53,44)):(Brush)FindResource("Blue");
         Refresh();
     }
     internal void Display(Frame? frame)
@@ -261,13 +294,27 @@ public partial class PrinterView:UserControl
         IdleScreen.Visibility=live?Visibility.Collapsed:Visibility.Visible;
         CamTag.Text=live?"실시간 영상":"카메라 대기";
         CamDot.Fill=live?Brushes.Turquoise:Brushes.LightSlateGray;
+        if(!live && Waiting)
+        {
+            CamTag.Text="Auto 대기";
+            IdleTitle.Text="다음 출력을 기다리고 있습니다";
+            IdleText.Text="출력이 시작되면 카메라와 AI 감시가 자동으로 켜집니다.";
+            return;
+        }
         IdleTitle.Text=connection==null?"프린터 또는 카메라를 연결해 주세요":"영상 수신 대기 중";
         IdleText.Text=connection==null?"연결하면 이곳에 카메라 영상이 표시됩니다.":"카메라와 네트워크 상태를 확인합니다.";
     }
     internal void ShowUpdate(Update u)
     {
+        bool wasWaiting=Waiting;
         Last=u;
         var j=u.Job;
+        if(session!=null && (wasWaiting!=Waiting || (!Armed && !Options.IsEnabled && !Busy)))
+        {
+            Controls(true);
+            if(!Armed)host.WatchChanged(this,false);
+            if(shown==null)Display(null);
+        }
         JobName.Text=j?.CameraOnly==true?"카메라 전용 · 작업 정보 미지원":j==null?"연결된 출력 작업 없음":j.File.Length>0 && !j.Ended?j.File:"진행 중인 출력 없음";
         JobName.ToolTip=JobName.Text;
         JobBar.Value=j==null || j.Ended?0:Math.Clamp(j.Progress*100,0,100);
@@ -280,6 +327,9 @@ public partial class PrinterView:UserControl
         Nozzle.Text=j!=null && double.IsFinite(j.Nozzle)?$"노즐  {j.Nozzle:0} °C":"노즐  —";
         Bed.Text=j!=null && double.IsFinite(j.Bed)?$"베드  {j.Bed:0} °C":"베드  —";
         WatchState.Text=u.Message;
+        if(Waiting)Hint.Text="Auto · 프린터 상태만 확인합니다. 출력을 시작하면 감시를 재개합니다.";
+        else if(wasWaiting && Armed)Hint.Text=WatchHint();
+        else if(!Armed && session!=null && j?.Ended==true)Hint.Text="미리보기 · 다음 작업도 자동으로 감시하려면 Auto를 켜세요.";
         if(session?.Armed==true && server?.Type==LinkType.Moonraker && current?.AutoPause==true && j?.Running==true)
             Hint.Text=j.CanPause?"감시 중 · 불량이 연속 감지되면 일시정지합니다. 재개는 직접 해 주세요.":
                 "일시정지 기능을 확인할 수 없어 알림 전용으로 감시합니다. Klipper의 pause_resume 설정을 확인하세요.";
@@ -294,7 +344,8 @@ public partial class PrinterView:UserControl
         Consecutive.Text=$"{u.Count} / {(u.Needed>0?u.Needed:(int)Required.Value)}회";
         if(session!=null)
         {
-            if(u.Warning) Badge(u.Stale || j==null?"재연결 중":"상태 확인",warn);
+            if(Waiting)Badge("Auto 대기",blue);
+            else if(u.Warning) Badge(u.Stale || j==null?"재연결 중":"상태 확인",warn);
             else if(session.Armed) Badge(j?.Analyzable==true?"감시 중":"감시 대기",good);
             else Badge("미리보기",blue);
         }
@@ -328,8 +379,63 @@ public partial class PrinterView:UserControl
         Controls(true,true);
         connection?.Cancel();
     }
+    bool MatchesSaved()=>bound!=null && (server!=null?server==bound.Server:
+        bound.Device?.Address==Address.Text.Trim() && bound.Code==Pin.Password.Trim());
+    internal void RetrySaved()
+    {
+        retry.Stop();
+        if(closing || Connected || !Automatic)return;
+        if(!MatchesSaved())
+        {
+            SetAuto(false);
+            Hint.Text="연결 정보가 변경되었습니다. 연결 확인 후 Auto를 켜세요.";
+            Controls(false);
+            return;
+        }
+        _=Begin(true);
+    }
+    void SetAuto(bool on)
+    {
+        retry.Stop();
+        AutoWatch.IsChecked=on;
+        preferences=preferences with {AutoStart=on};
+        if(current!=null)current=current with {AutoStart=on};
+        if(bound!=null && (!on || MatchesSaved()))
+        {
+            try{Store.SaveSettings(Selection());}
+            catch{Note("Auto 설정 저장 실패 · 이 실행에만 적용합니다.");}
+        }
+    }
+    async void ChangeAuto(object sender,RoutedEventArgs args)
+    {
+        if(closing || Busy || server?.ViewOnly==true)return;
+        if(Automatic && server==null && (!Device.Local(Address.Text.Trim()) || Pin.Password.Trim().Length!=8))
+        {
+            AutoWatch.IsChecked=false;
+            Hint.Text="프린터 주소와 ID를 입력한 다음 Auto를 켜세요.";
+            return;
+        }
+        SetAuto(Automatic);
+        if(Automatic)
+        {
+            if(Armed && session!=null)
+            {
+                session.Automatic=true;
+                Note("Auto 켜짐 · 현재 감시를 유지하고 다음 출력에도 적용합니다.");
+                Controls(true);Refresh();
+            }
+            else await Toggle();
+        }
+        else if(Armed)await Toggle();
+        else if(!Connected)
+        {
+            Controls(false);Badge("연결 전",Brushes.SlateGray);
+            Hint.Text="Auto 꺼짐 · 자동 연결 대기를 해제했습니다.";
+        }
+    }
     async void ConnectClick(object sender,RoutedEventArgs e)
     {
+        if(Automatic)SetAuto(false);
         if(connection!=null) {Stop();return;}
         await Begin(false);
     }
@@ -339,6 +445,7 @@ public partial class PrinterView:UserControl
         if(Busy || closing)return;
         if(session?.Armed==true)
         {
+            if(Automatic)SetAuto(false);
             Stop();
             host.WatchChanged(this,false);
             if(run!=null)await run;
@@ -350,11 +457,13 @@ public partial class PrinterView:UserControl
         if(connection!=null) {Stop(); if(run!=null) await run;}
         if(!closing) await Begin(true);
     }
+    string WatchHint()=>current?.AutoPause==true?"감시 중에는 출력 불량이 연속 감지되면 한 번 일시정지합니다. 재개는 프린터 또는 앱에서 해 주세요.":"알림 전용으로 감시 중입니다. 출력은 자동으로 멈추지 않습니다.";
     void Arm()
     {
         if(session==null || current==null)return;
+        session.Automatic=Automatic;
         session.Armed=true;
-        Hint.Text=current.AutoPause?"감시 중에는 출력 불량이 연속 감지되면 한 번 일시정지합니다. 재개는 프린터 또는 앱에서 해 주세요.":"알림 전용으로 감시 중입니다. 출력은 자동으로 멈추지 않습니다.";
+        Hint.Text=WatchHint();
         Note(current.AutoPause?"감시 시작 · 자동 일시정지 사용":"감시 시작 · 알림 전용");
         WatchState.Text="다음 판정 대기 중";
         Badge("감시 대기",good);
@@ -368,11 +477,14 @@ public partial class PrinterView:UserControl
     Task Begin(bool arm)=>run=Connect(arm);
     async Task Connect(bool arm)
     {
+        retry.Stop();
         string address=Address.Text.Trim(),code=Pin.Password.Trim();
         if(server==null && !Device.Local(address)) { Hint.Text="프린터 본체에 표시된 내부 IPv4 주소를 입력하세요.";Address.Focus();return; }
         if(server==null && (code.Length!=8 || !code.All(char.IsAsciiLetterOrDigit))) { Hint.Text="본체 설정 → 네트워크 → 네트워크 모드에 표시된 프린터 ID 8자리를 입력하세요.";Pin.Focus();return; }
         using var source=CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
         connection=source;
+        bool resolving=true,again=false;
+        if(bound==null && server?.ViewOnly!=true)preferences=preferences with {AutoStart=Automatic};
         current=preferences=Selection();
         var settings=current;
         var ct=source.Token;
@@ -387,6 +499,7 @@ public partial class PrinterView:UserControl
             Badge("연결 중",blue);
             Hint.Text="프린터와 로컬 AI를 확인하고 있습니다.";
             var device=server==null?await Device.Resolve(address,ct):null;
+            resolving=false;
             if(device!=null && bound?.Device!=null && code==bound.Code && bound.Device.Serial!=device.Serial)
                 throw new InvalidDataException("저장한 프린터와 다른 장치입니다. IP를 확인하고 해당 장치의 ID를 입력하세요.");
             using IConnectedPrinter printer=server==null?new Printer(device!,code):new NetworkPrinter(server);
@@ -447,7 +560,10 @@ public partial class PrinterView:UserControl
             string msg=ex is InvalidDataException || ex is UnauthorizedAccessException && ex.Message.StartsWith("프린터 ID")?ex.Message:
                 ex is Microsoft.ML.OnnxRuntime.OnnxRuntimeException or FileNotFoundException or DllNotFoundException?
                 "AI 실행 파일과 Models 폴더를 확인하세요.":"연결이 중단되었습니다. 전원과 같은 네트워크의 기기 주소를 확인하세요.";
-            Hint.Text=msg;
+            again=arm && Automatic && !ct.IsCancellationRequested && MatchesSaved() &&
+                (resolving || ex is System.Net.Http.HttpRequestException or IOException or OperationCanceledException or System.Net.Sockets.SocketException);
+            if(Automatic && !again && !ct.IsCancellationRequested)SetAuto(false);
+            Hint.Text=again?"Auto · 프린터 연결 대기 중입니다. 15초 후 다시 확인합니다.":msg;
             if(session?.Armed==true) Alert("감시 중단 · "+msg); else Note(msg);
         }
         finally
@@ -457,7 +573,8 @@ public partial class PrinterView:UserControl
             if(!closing)
             {
                 Display(null);ShowUpdate(new(null,"감시 꺼짐"));
-                Controls(false);Badge("연결 전",Brushes.SlateGray);
+                if(again)retry.Start();
+                Controls(false);Badge(again?"Auto 연결 대기":"연결 전",again?blue:Brushes.SlateGray);
             }
         }
     }

@@ -7,7 +7,8 @@
      <StackPanel>
       <DockPanel>
        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-        <Button Content="감지 기록" Click="OpenPhotos" Margin="0,0,7,0"/>
+        <Button Content="타임랩스" Click="OpenFilms" Margin="0,0,7,0" Padding="12,0"/>
+        <Button Content="감지 기록" Click="OpenPhotos" Margin="0,0,7,0" Padding="12,0"/>
         <Button Name="PhoneButton" Content="휴대폰 알림" Click="PhoneClick" Margin="0,0,7,0"/>
         <Button Name="ConnectButton" Content="연결 확인" Click="ConnectClick" MinWidth="96" Background="#E6EEFC" Foreground="#1A4CAD"/>
        </StackPanel>
@@ -85,7 +86,34 @@
      </Border>
      <Border Grid.Column="2" Style="{StaticResource Panel}" Padding="19,16,19,17">
       <DockPanel>
-       <Button Name="Action" DockPanel.Dock="Bottom" Style="{StaticResource Primary}" FontSize="15" Content="감시 시작" Height="46" Click="ToggleWatch" Margin="0,12,0,0"/>
+       <DockPanel DockPanel.Dock="Bottom" Margin="0,12,0,0">
+        <CheckBox Name="AutoWatch" DockPanel.Dock="Left" Click="ChangeAuto" Margin="0,0,11,0" Cursor="Hand"
+          ToolTipService.ShowOnDisabled="True" AutomationProperties.Name="Auto 출력 연동 감시"
+          ToolTip="출력을 시작하면 감시하고 완료·취소되면 다음 출력을 기다립니다.">
+         <CheckBox.Template>
+          <ControlTemplate TargetType="CheckBox">
+           <Border Padding="3,7" BorderBrush="Transparent" BorderThickness="2" CornerRadius="7" Name="Outline">
+            <StackPanel Orientation="Horizontal">
+             <TextBlock Name="Caption" FontFamily="Segoe UI" FontWeight="SemiBold" FontSize="14" Foreground="#53657B" Text="Auto" Margin="0,0,7,0"/>
+             <Border Name="Track" Background="#6B7B90" Width="40" Height="23" CornerRadius="12">
+              <Ellipse Name="Knob" Width="17" Height="17" Margin="3" Fill="White" HorizontalAlignment="Left"/>
+             </Border>
+            </StackPanel>
+           </Border>
+           <ControlTemplate.Triggers>
+            <Trigger Property="IsChecked" Value="True">
+             <Setter TargetName="Knob" Property="HorizontalAlignment" Value="Right"/>
+             <Setter TargetName="Track" Property="Background" Value="{StaticResource Blue}"/>
+             <Setter TargetName="Caption" Property="Foreground" Value="{StaticResource Blue}"/>
+            </Trigger>
+            <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Outline" Property="BorderBrush" Value="#72B7FF"/></Trigger>
+            <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Outline" Property="Opacity" Value=".5"/></Trigger>
+           </ControlTemplate.Triggers>
+          </ControlTemplate>
+         </CheckBox.Template>
+        </CheckBox>
+        <Button Name="Action" Style="{StaticResource Primary}" FontSize="14" Content="감시 시작" Height="46" Padding="6,0" Click="ToggleWatch"/>
+       </DockPanel>
        <StackPanel>
         <DockPanel><Button DockPanel.Dock="Right" Content="감시 설정" Height="30" Click="SettingsClick" Name="OptionsButton" Padding="10,0"/>
          <TextBlock Text="AI 출력 감시" FontWeight="Bold" FontSize="18"/></DockPanel>
@@ -125,6 +153,9 @@
     </Grid>
     <Border Grid.Row="4" Style="{StaticResource Panel}" Padding="16,10">
      <DockPanel>
+      <StackPanel DockPanel.Dock="Right" Margin="10,0,0,0" VerticalAlignment="Center">
+       <TextBlock Name="FilmStatus" Foreground="#2155CC" FontWeight="SemiBold" FontSize="13" MaxWidth="160" TextTrimming="CharacterEllipsis"/>
+      </StackPanel>
       <StackPanel DockPanel.Dock="Left" VerticalAlignment="Top" Margin="0,2,18,0">
        <TextBlock Text="최근 기록" FontWeight="Bold"/><TextBlock Style="{StaticResource Small}" Margin="0,4,0,0" Text="현재 실행"/>
       </StackPanel>

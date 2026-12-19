@@ -217,13 +217,17 @@ internal static partial class Program
         }
         var good=Embed(reference);var bad=Embed(failure);
         Save(Archive.Normal,reference,id);
-        Save(Archive.Normal,reference,id);
+        var duplicate=Save(Archive.Normal,reference,id);
+        for(int i=0;i<2;i++)engine.Learn(archive,id,Region.Default,model);
+        Check(engine.Local(good)==null,"a duplicate must not supply the second vote");
+        archive.Label(duplicate,"");
+        Save(Archive.Normal,Movie.Jpeg(Frame.Decode(reference)),id);
         Save("출력물 이탈",failure,Guid.NewGuid());
         Save("",failure,id);
         for(int i=0;i<4;i++)engine.Learn(archive,id,Region.Default,model);
         Check(engine.Count==2 && engine.Local(good)=="내 정상 사례 유사","2 confirmed normal samples, ignore other camera and unlabelled");
         var saved=Save("출력물 이탈",failure,id);
-        Save("출력물 이탈",failure,id);
+        Save("출력물 이탈",Movie.Jpeg(Frame.Decode(failure)),id);
         for(int i=0;i<3;i++)engine.Learn(archive,id,Region.Default,model);
         Check(engine.Count==4 && engine.Local(bad)=="내 사례 · 출력물 이탈","per-class nearest neighbours");
         archive.Label(saved,"");

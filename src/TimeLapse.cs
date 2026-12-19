@@ -1,0 +1,129 @@
+using System;
+using System.Collections.Generic;
+using System.Threading.Channels;
+using System.Threading.Tasks;
+
+namespace LayerWatch;
+
+internal sealed class TimeLapse
+{
+    readonly LapseOptions options;
+    readonly FilmLibrary library;
+    readonly Guid profile;
+    readonly Action<string> note;
+    readonly Channel<(int Run,Moment Point,byte[] Jpeg,DateTimeOffset Date)> input=
+        Channel.CreateBounded<(int,Moment,byte[],DateTimeOffset)>(new BoundedChannelOptions(12){SingleReader=true,SingleWriter=true});
+    readonly Task worker;
+    Job? job;
+    int run,layer;
+    long start,last,regular,peak;
+    bool congested,above;
+    public string Status {get;private set;}="촬영 대기";
+    public TimeLapse(Archive archive,Guid profile,LapseOptions options,Action<string> note)
+    {
+        this.options=options;this.profile=profile;this.note=note;
+        library=new(archive,options);
+        worker=Task.Run(Write);
+    }
+    public void Observe(Job current)
+    {
+        if(job==null)return;
+        if(current.Ended || (current.Status=="printing" && !current.Continues(job)))
+        {
+            job=null;
+            if(!input.Writer.TryWrite((run,new(0,0,0,""),[],default)))note("저장 지연 · 다음 촬영 시 영상을 분리합니다.");
+        }
+        else if(current.Paused)Status="촬영 일시정지";
+    }
+    public void Sample(Job current,Frame frame,float score,string alert="")
+    {
+        if(!(current.Analyzable || current.Starting))return;
+        Observe(current);
+        bool first=job==null;
+        if(first)
+        {
+            start=frame.At;last=regular=peak=-1;layer=-1;above=false;run++;
+            if(options.Interval==0 && current.Layer<=0)note("레이어 정보 없음 · 정보가 들어올 때까지 10초 간격으로 촬영합니다.");
+        }
+        job=current;
+        bool byLayer=options.Interval==0 && current.Layer>0;
+        bool due=first || (byLayer?layer!=current.Layer:frame.At-regular>=(options.Interval==0?10:options.Interval)*1000);
+        bool high=score>=.75f;
+        bool highlight=alert!="" || (high && (!above || frame.At-peak>=30000));
+        above=high;
+        if(frame.At<=last || (!due && !highlight))return;
+        var point=new Moment(frame.At-start,current.Layer,score,alert);
+        if(!input.Writer.TryWrite((run,point,frame.Jpeg,DateTimeOffset.Now)))
+        {
+            if(!congested)note("타임랩스 저장 지연 · 일부 장면을 건너뜁니다.");
+            congested=true;return;
+        }
+        congested=false;last=frame.At;
+        if(due){regular=last;layer=current.Layer;}
+        if(high)peak=last;
+    }
+    public async Task Complete()
+    {
+        input.Writer.TryComplete();
+        await worker;
+    }
+    async Task Write()
+    {
+        Journal? journal=null;
+        int active=-1;
+        var jobs=new List<Task>();
+        async Task Finish(string path,int number)
+        {
+            try
+            {
+                var film=await library.ConvertAsync(path,note);
+                if(number==run && job==null)Status="MP4 저장 완료";
+                note($"타임랩스 MP4 저장 완료 · {film.Frames.Length:N0}장");
+            }
+            catch(Exception ex)
+            {
+                if(number==run)Status="변환 보류 · 원본 보존";
+                note("타임랩스 변환 보류 · 원본 보존 · "+ex.GetType().Name);
+            }
+        }
+        void Close()
+        {
+            if(journal==null)return;
+            var old=journal;journal=null;
+            try
+            {
+                old.Close();
+                if(old.Count==0)return;
+                Status="MP4 변환 중";
+                jobs.RemoveAll(t=>t.IsCompleted);
+                jobs.Add(Finish(old.Path,active));
+            }
+            catch(Exception){Status="저장 위치 확인";note("타임랩스 저장 중단 · 저장 장치를 확인하세요.");}
+        }
+        await foreach(var item in input.Reader.ReadAllAsync())
+        {
+            if(active!=item.Run || item.Jpeg.Length==0)Close();
+            if(item.Jpeg.Length==0)continue;
+            try
+            {
+                if(active!=item.Run)
+                {
+                    active=item.Run;
+                    journal=new(library,profile,options.Fps,item.Date);
+                }
+                if(journal==null)continue;
+                journal.Append(item.Point,item.Jpeg);
+                Status=$"촬영 중 · {journal.Count:N0}장";
+                if(journal.Count==1)note("타임랩스 촬영 시작");
+            }
+            catch(Exception ex)
+            {
+                Close();
+                Status=ex is ArchiveFull?"촬영 한도 도달":"저장 위치 확인";
+                note("타임랩스 "+Status+" · AI 감시는 계속합니다.");
+            }
+        }
+        Close();
+        await Task.WhenAll(jobs);
+    }
+}

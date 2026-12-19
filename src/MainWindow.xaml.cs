@@ -101,13 +101,15 @@ public partial class MainWindow:Window
         Selector.Visibility=count>1?Visibility.Visible:Visibility.Collapsed;
         SoloName.Text=Selected?.Alias??"";
         SoloName.ToolTip=SoloName.Text;
-        int armed=devices.Count(v=>v.Armed);
+        int armed=devices.Count(v=>v.Armed && !v.Waiting);
+        int waiting=devices.Count(v=>v.Waiting || v.Retrying);
         int unread=devices.Count(v=>v.Unread);
         int printing=devices.Count(v=>v.Last is {Stale:false,Job.Running:true});
         int down=devices.Count(v=>!v.Connected || v.Last?.Stale==true);
-        string summary=$"전체 {count}대     감시 {armed}대     출력 중 {printing}대     미연결·재시도 {down}대";
+        string standby=waiting>0?$"    Auto 대기 {waiting}대":"";
+        string summary=$"전체 {count}대    감시 {armed}대{standby}    출력 중 {printing}대    미연결·재시도 {down}대";
         Summary.Text=summary;Summary.ToolTip=summary;
-        if(!closing)tray.Text=$"LayerWatch · 감시 {armed}/{count}대 · 새 알림 {unread}대";
+        if(!closing)tray.Text=$"LayerWatch · 감시 {armed}/{count}대{standby} · 새 알림 {unread}대";
         Attention.Visibility=unread>0?Visibility.Visible:Visibility.Collapsed;
         Attention.Content=$"새 알림 {unread}";
         Attention.ToolTip=string.Join("\n",devices.Where(v=>v.Unread).Select(v=>v.Alias+" · "+v.LastAlert));
