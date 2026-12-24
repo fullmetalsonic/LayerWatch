@@ -25,10 +25,11 @@ internal sealed record Frame(byte[] Jpeg, BitmapSource Image, long At)
 
     // Meter a grid across the image. The brightest 10% often contains glare.
     // Limit gain and roll off highlights rather than clipping bright channels.
-    internal static BitmapSource Stabilize(BitmapSource image)
+    internal static int Meter(BitmapSource image)=>Measure(image,out _);
+    static int Measure(BitmapSource image,out byte[] data)
     {
         int w=image.PixelWidth,h=image.PixelHeight;
-        var data=new byte[w*h*3];
+        data=new byte[w*h*3];
         image.CopyPixels(data,3*w,0);
         Span<int> histogram=stackalloc int[256];
         histogram.Clear();
@@ -40,6 +41,11 @@ internal sealed record Frame(byte[] Jpeg, BitmapSource Image, long At)
         }
         int level=0,left=80*60*9/10;
         while((left-=histogram[level])>0)level++;
+        return level;
+    }
+    internal static BitmapSource Stabilize(BitmapSource image)
+    {
+        int level=Measure(image,out var data),w=image.PixelWidth,h=image.PixelHeight;
         if(level<48 || Math.Abs(level-174)<=2)return image;
         double gain=Math.Clamp(174d/level,.72,1.20);
         Span<byte> map=stackalloc byte[256];
@@ -165,17 +171,27 @@ internal sealed class Vision : IDisposable
 
     public float Score(BitmapSource image,bool wide)=>System.Linq.Enumerable.Max(Scores(image,wide));
 
+    internal static int TileCount(int w,int h)=>1+(int)Math.Ceiling((Math.Max(w,h)-Math.Min(w,h))/(.8*Math.Min(w,h)));
+    internal static System.Windows.Int32Rect Tile(int w,int h,int index)
+    {
+        int size=Math.Min(w,h),divisor=TileCount(w,h)-1;
+        if(index<0 || index>divisor)throw new ArgumentOutOfRangeException(nameof(index));
+        if(divisor==0)return new(0,0,w,h);
+        return new((w-size)*index/divisor,(h-size)*index/divisor,size,size);
+    }
     public float[] Scores(BitmapSource image,bool wide,Action<float[]>? features=null)
     {
         int w=image.PixelWidth,h=image.PixelHeight;
         var pixels=new byte[w*h*3];
         image.CopyPixels(pixels,w*3,0);
         if (!wide || w==h) return [Square(pixels,w,0,0,w,h,features)];
-        int size=Math.Min(w,h);
-        int tiles=1+(int)Math.Ceiling((Math.Max(w,h)-size)/(.8*size));
+        int tiles=TileCount(w,h);
         var scores=new float[tiles];
         for(int i=0;i<tiles;i++)
-            scores[i]=Square(pixels,w,(w-size)*i/(tiles-1),(h-size)*i/(tiles-1),size,size,features);
+        {
+            var tile=Tile(w,h,i);
+            scores[i]=Square(pixels,w,tile.X,tile.Y,tile.Width,tile.Height,features);
+        }
         return scores;
     }
     public void Dispose()

@@ -9,10 +9,10 @@
  <DockPanel Margin="20">
   <StackPanel DockPanel.Dock="Top" Margin="0,0,0,14">
    <TextBlock Text="LayerWatch 설정" FontSize="21" FontWeight="Bold"/>
-   <TextBlock Text="분석은 PC에서 실행됩니다. 휴대폰 알림은 선택한 서비스로만 보냅니다." Style="{StaticResource Small}" Margin="0,5,0,0"/>
+   <TextBlock Text="기본 분석은 PC에서 실행합니다. 보조 AI와 휴대폰 알림은 별도로 설정합니다." Style="{StaticResource Small}" Margin="0,5,0,0"/>
   </StackPanel>
   <DockPanel DockPanel.Dock="Bottom" Margin="0,14,0,0">
-   <Button Content="저장" DockPanel.Dock="Right" Style="{StaticResource Primary}" Width="84" Click="Save"/>
+   <Button Name="SaveOptions" Content="저장" DockPanel.Dock="Right" Style="{StaticResource Primary}" Width="84" Click="Save"/>
    <Button Content="닫기" DockPanel.Dock="Right" IsCancel="True" Margin="0,0,8,0"/>
    <TextBlock Name="Info" TextWrapping="Wrap" Margin="0,0,10,0" Style="{StaticResource Small}" Foreground="#9B4523"/>
   </DockPanel>
@@ -94,7 +94,7 @@
      </StackPanel>
     </ScrollViewer>
    </TabItem>
-   <TabItem Header="타임랩스">
+   <TabItem Header="촬영·학습">
     <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
      <StackPanel Margin="20,16">
       <CheckBox Name="FilmEnabled" Content="감시 중 출력 작업을 자동 촬영" FontWeight="Bold"/>
@@ -118,12 +118,63 @@
       <TextBlock Text="완성된 영상부터 오래된 순으로 정리합니다. MP4 변환과 검증이 끝나면 촬영 원본을 지웁니다." Style="{StaticResource Small}" Margin="0,7,0,17" TextWrapping="Wrap"/>
       <Border Background="#F1F5FB" Padding="14" CornerRadius="9">
        <StackPanel>
-        <CheckBox Name="Gather" FontWeight="Bold" Content="학습 후보 자동 선별 · 중복 제외"/>
-        <TextBlock Style="{StaticResource Small}" Margin="0,6,0,10" TextWrapping="Wrap" Text="고득점과 감지 장면을 우선해 작업당 최대 48장을 PC에 따로 보관합니다. 직접 분류한 사진만 사례 비교에 사용하며 자동 삭제하지 않습니다."/>
+        <CheckBox Name="Gather" FontWeight="Bold" Content="학습 후보를 이 PC에 저장"/>
+        <CheckBox Name="LearnStable" IsEnabled="{Binding IsChecked,ElementName=Gather}" Margin="0,9,0,0" Content="정상 완료 후 안정된 구간을 자동 학습"/>
+        <TextBlock Style="{StaticResource Small}" Margin="0,6,0,10" TextWrapping="Wrap" Text="타임랩스에서 최대 48장을 선별합니다. 자동 학습을 켜면 녹화와 관계없이 두 모델과 이동 추적으로 최대 24장을 추가 선별합니다. 완료 미확인·취소·일시정지는 학습을 보류합니다. 자동 정상은 학습 용량의 절반 안에서 오래된 중복 작업부터 순환합니다. 직접 분류·제외·검증 자료는 보호됩니다. 모델 가중치는 유지됩니다."/>
         <DockPanel><TextBox DockPanel.Dock="Right" Name="StudyLimit" Width="88" MaxLength="5" AutomationProperties.Name="학습 자료 한도 MB"/><TextBlock Text="학습 자료 한도 (100~51200 MB)" FontSize="13"/></DockPanel>
         <TextBlock Name="TrainingUsage" Style="{StaticResource Small}" Margin="0,6,0,0"/>
        </StackPanel>
       </Border>
+     </StackPanel>
+    </ScrollViewer>
+   </TabItem>
+   <TabItem Header="보조 AI">
+    <ScrollViewer Name="ApiScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+     <StackPanel Margin="18,14">
+      <CheckBox Name="Assist" FontWeight="Bold" Content="자동 일시정지 전 보조 AI로 오탐 확인" FontSize="15" Click="UpdateConsent"/>
+      <TextBlock Name="AssistHint" TextWrapping="Wrap" Margin="0,6,0,14" Foreground="#355579"/>
+      <StackPanel Name="ApiFields" IsEnabled="{Binding IsChecked,ElementName=Assist}">
+       <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="1.15*"/><ColumnDefinition/></Grid.ColumnDefinitions>
+        <StackPanel Margin="0,0,10,0"><TextBlock Text="제공 방식" Style="{StaticResource Small}"/>
+         <ComboBox Name="Provider" Height="34" SelectionChanged="ChooseProvider" AutomationProperties.Name="API 제공 방식">
+          <ComboBoxItem Content="OpenAI · Responses"/><ComboBoxItem Content="호환 서버 · Chat Completions"/>
+         </ComboBox></StackPanel>
+        <StackPanel Grid.Column="1"><TextBlock Text="이미지 입력 모델 ID" Style="{StaticResource Small}"/>
+         <TextBox Name="ModelId" MaxLength="120" AutomationProperties.Name="보조 AI 모델"/></StackPanel>
+       </Grid>
+       <TextBlock Style="{StaticResource Small}" Text="요청 주소 · 인증 정보는 주소에 넣지 마세요" Margin="0,9,0,2"/>
+       <TextBox Name="Endpoint" AutomationProperties.Name="API 전체 요청 주소" MaxLength="500"/>
+       <TextBlock Name="KeyState" Style="{StaticResource Small}" Margin="0,9,0,2"/>
+       <PasswordBox Name="Secret" PasswordChar="●" MaxLength="512" AutomationProperties.Name="이 주소와 모델 전용 API 키"/>
+       <TextBlock Name="WireHint" Style="{StaticResource Small}" TextWrapping="Wrap" Margin="0,5,0,10"/>
+       <Border Background="#EFF4FC" Padding="12" CornerRadius="8">
+        <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="146"/><ColumnDefinition/></Grid.ColumnDefinitions>
+         <Border Background="#101B2C" Height="100"><Image Name="UploadPreview" Stretch="Uniform"/></Border>
+         <StackPanel Grid.Column="1" Margin="12,0,0,0" VerticalAlignment="Center">
+          <TextBlock Text="전송 미리보기" FontWeight="Bold"/>
+          <TextBlock Text="감시 설정에서 프린터 내부만 선택하세요. 이 영역의 전후 사진 3장과 출력 단계·층을 보냅니다." TextWrapping="Wrap" Style="{StaticResource Small}" Margin="0,4,0,4"/>
+          <TextBlock Name="Destination" TextWrapping="Wrap" Foreground="#2452A8" FontSize="12"/>
+         </StackPanel>
+        </Grid>
+       </Border>
+       <CheckBox Name="Consent" Margin="0,10,0,8"><TextBlock Text="위 주소·모델을 확인했고 선택한 영역의 외부 전송에 동의합니다." TextWrapping="Wrap" FontSize="13"/></CheckBox>
+       <CheckBox Name="Recheck" Margin="0,3,0,8"><TextBlock Text="정상 판정 뒤에도 같은 이탈·뭉침이 지속되면 12초 내 1회 재확인 (예산 차감)" TextWrapping="Wrap" FontSize="13"/></CheckBox>
+       <TextBlock FontWeight="Bold" Text="앱 예약액 한도 · USD (실제 청구액과 다름)" Margin="0,6,0,4"/>
+       <UniformGrid Columns="3">
+        <StackPanel Margin="0,0,8,6"><TextBlock Style="{StaticResource Small}" Text="1회 차감액"/><TextBox Name="Reserved" AutomationProperties.Name="요청당 예산 예약액"/></StackPanel>
+        <StackPanel Margin="0,0,8,6"><TextBlock Style="{StaticResource Small}" Text="호출당 상한"/><TextBox Name="CallCap" AutomationProperties.Name="호출당 상한"/></StackPanel>
+        <StackPanel Margin="0,0,0,6"><TextBlock Style="{StaticResource Small}" Text="하루 상한"/><TextBox Name="DayCap" AutomationProperties.Name="하루 상한"/></StackPanel>
+        <StackPanel Margin="0,0,8,6"><TextBlock Style="{StaticResource Small}" Text="이번 달 상한"/><TextBox Name="MonthCap" AutomationProperties.Name="월 상한"/></StackPanel>
+        <StackPanel Margin="0,0,8,6"><TextBlock Style="{StaticResource Small}" Text="전체 누적 상한"/><TextBox Name="TotalCap" AutomationProperties.Name="누적 상한"/></StackPanel>
+        <StackPanel Margin="0,0,0,6"><TextBlock Style="{StaticResource Small}" Text="차단 시작일 · 필수"/><DatePicker Name="Expiry" Height="33" AutomationProperties.Name="차단 시작일"/></StackPanel>
+       </UniformGrid>
+       <TextBlock Name="Spending" TextWrapping="Wrap" FontSize="12" Foreground="#2452A8"/>
+       <TextBlock Style="{StaticResource Small}" Margin="0,5,0,7" TextWrapping="Wrap" Text="이 Windows 계정의 모든 기기가 공유합니다. 일·월 예약액은 자정·매월 1일에 갱신됩니다. 전체·첫층 누적액은 이월됩니다. 새 예산은 기존 누적액에 더해 상한을 직접 변경하세요. 잔액·결제액은 조회하지 않습니다. 실패해도 차감하므로 예상 최대 비용 이상을 예약하고 제공자에서도 과금 한도를 설정하세요."/>
+       <Expander Header="선택 사항 · 첫층에 놓친 불량 확인" FontWeight="SemiBold">
+        <StackPanel Margin="0,8"><TextBlock Style="{StaticResource Small}" TextWrapping="Wrap" Text="첫층 또는 첫 120초에 로컬 위험이 낮은 경우 작업당 1회 추가 확인합니다. 알림만 보내며 별도 누적 상한과 전체 한도에 모두 포함됩니다."/>
+        <DockPanel Margin="0,5"><TextBox Name="AuditCap" Width="92" DockPanel.Dock="Right" AutomationProperties.Name="초반 점검 누적 상한"/><TextBlock Text="점검 누적 상한 · 0이면 꺼짐" FontWeight="Normal"/></DockPanel></StackPanel>
+       </Expander>
+      </StackPanel>
      </StackPanel>
     </ScrollViewer>
    </TabItem>

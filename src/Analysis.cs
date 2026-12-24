@@ -22,6 +22,9 @@ internal record Reading(float Risk,float? Light,float? Standard,bool Focused,boo
     public bool KnownConflict {get;init;}
     public bool NearNormal {get;init;}
     public bool FollowsHead {get;init;}
+    public Target? Target {get;init;}
+    internal NozzleWatch.Tip? TrackedTip {get;init;}
+    public bool Occluded {get;init;}
     public float? OcclusionCheck {get;init;}
     public float? SurroundingRisk {get;init;}
     public float NormalSupport {get;init;}=1;
@@ -75,9 +78,13 @@ internal sealed class Inspector(Settings options,Vision primary,Vision? secondar
     readonly PatternScan patterns=new();
     readonly Vision descriptor=secondary?.Standard==true?secondary:primary;
     readonly DefectTypes types=new(secondary?.Standard==true || primary.Standard,options.Stabilize);
+    internal ObservationIndex Regions=>types.Regions;
     internal static BitmapSource Crop(BitmapSource image,Region box)
     {
-        var area=box.Pixels(image.PixelWidth,image.PixelHeight);
+        return CropPixels(image,box.Pixels(image.PixelWidth,image.PixelHeight));
+    }
+    internal static BitmapSource CropPixels(BitmapSource image,Int32Rect area)
+    {
         int stride=area.Width*3;
         var data=new byte[stride*area.Height];
         image.CopyPixels(area,data,stride,0);
@@ -127,7 +134,7 @@ internal sealed class Inspector(Settings options,Vision primary,Vision? secondar
         if(options.Focus && archive!=null)
         {
             try {types.Learn(archive,profile,options.Box,descriptor,options.Dual?options.Wide:null,options.Stabilize);}
-            catch(Exception e) when(e is System.IO.IOException or UnauthorizedAccessException or System.IO.InvalidDataException or FormatException or NotSupportedException){}
+            catch(Exception e) when(e is System.IO.IOException or UnauthorizedAccessException or System.IO.InvalidDataException or FormatException or NotSupportedException){types.Invalidate();}
         }
         Evaluate(input,false,early,views);
         float support=0;
@@ -150,8 +157,11 @@ internal sealed class Inspector(Settings options,Vision primary,Vision? secondar
                 bool familiar=compare && views[^1].Kind=="내 정상 사례 유사" && views.Any(v=>!v.Focused && v.KnownConflict);
                 float? wide=covered || familiar?views.Where(v=>!v.Focused).Max(v=>v.Fuse().Risk):null;
                 float? focus=covered?views[^1].Fuse().Risk:null;
+                var target=tracker.Occluded || covered?null:nozzle.TargetFor(input,options.Box,job.Layer);
+                if(target!=null && Frame.Meter(image) is <60 or >241)target=null;
                 for(int i=0;i<views.Count;i++)views[i]=views[i] with {
-                    Moved=moved,ShiftHeld=tracker.Persistent,Evidence=evidence,FollowsHead=nozzle.FollowsHead,
+                    Target=target,
+                    Moved=moved,Occluded=tracker.Occluded,ShiftHeld=tracker.Persistent,Evidence=evidence,FollowsHead=nozzle.FollowsHead,TrackedTip=nozzle.Current,
                     OcclusionCheck=views[i].Focused?(covered?wide:null):focus,
                     SurroundingRisk=views[i].Focused && !covered && familiar?wide:null};
             }

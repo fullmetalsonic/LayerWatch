@@ -15,10 +15,13 @@ internal sealed class DefectTypes
     readonly Head head;
     readonly Dictionary<string,(string Label,float[] Vector,string Digest,float[][] Tiles)> examples=new();
     Queue<(Archive Store,Incident Item)> pending=new();
+    int reviewRevision=-1;
     int trainingRevision=-1;
     int revision=-1;
     (Guid Profile,Region Area,bool? Wide,bool Stabilize,bool Standard)? inputs;
     internal int Count=>examples.Count;
+    internal ObservationIndex Regions {get;}=new();
+    readonly HashSet<string> eligible=new();
     public DefectTypes(bool standard,bool stabilize=false)
     {
         string file=stabilize?$"close-{Frame.Correction}.json":"close.json";
@@ -68,7 +71,7 @@ internal sealed class DefectTypes
     }
     static IEnumerable<(Archive Store,Incident Item)> Balanced(IEnumerable<(Archive Store,Incident Item)> group)
     {
-        var jobs=group.OrderByDescending(r=>r.Item.Time).GroupBy(r=>r.Item.Film)
+        var jobs=group.OrderByDescending(r=>r.Item.Time).GroupBy(r=>r.Item.JobId==default?r.Item.Film:r.Item.JobId)
             .Take(24).Select(g=>g.ToArray()).ToArray();
         return jobs.SelectMany(job=>Spread(job.Length).Take(24).Select((index,pass)=>(pass,row:job[index])))
             .OrderBy(x=>x.pass).Take(24).Select(x=>x.row);
@@ -76,28 +79,72 @@ internal sealed class DefectTypes
 
     // Incremental, supervised nearest-neighbour learning. Images never leave
     // the archive and changing a label invalidates the corresponding votes.
+    static string Digest(Archive store,Incident item)=>item.Digest??
+        Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(store.PathOf(item,".jpg"))));
+    internal void Invalidate()
+    {
+        examples.Clear();Regions.Clear();eligible.Clear();pending.Clear();inputs=null;revision=-1;
+    }
     internal void Learn(Archive archive,Guid profile,Region box,Vision vision,bool? wide=null,bool stabilize=false)
     {
-        if(profile==Guid.Empty)return;
+        if(profile==Guid.Empty){Invalidate();return;}
         var current=(profile,box,wide,stabilize,vision.Standard);
         if(inputs!=current)
         {
-            inputs=current;
-            examples.Clear();
-            revision=-1;
+            Invalidate();inputs=current;
         }
-        if(revision!=archive.Revision || trainingRevision!=archive.Training.Revision)
+        if(revision!=archive.Revision || trainingRevision!=archive.Training.Revision || reviewRevision!=archive.Reviews.Revision)
         {
-            revision=archive.Revision;
-            trainingRevision=archive.Training.Revision;
-            var labels=new[]{archive,archive.Training}.SelectMany(a=>a.List().Select(i=>(Store:a,Item:i)))
-                .Where(r=>r.Item.Profile==profile && r.Item.Label!="" &&
+            var version=(archive.Revision,archive.Training.Revision,archive.Reviews.Revision);
+            var all=new[]{archive,archive.Training}.SelectMany(a=>a.List().Select(i=>(Store:a,Item:i)))
+                .Where(r=>r.Item.Profile==profile).ToArray();
+            // Reserve before balancing. An incident can be a raw JPEG in one archive
+            // and a re-encoded film frame with the same source hash in the other.
+            var days=archive.Reviews.HeldDays().Concat(all.Where(r=>r.Item.Disposition==ReviewLog.Holdout)
+                .Select(r=>ObservationIndex.Day(r.Item))).ToHashSet();
+            var blocked=all.Where(r=>days.Contains(ObservationIndex.Day(r.Item)) || r.Item.Disposition==ReviewLog.Holdout)
+                .Select(r=>r.Item.Work).ToHashSet();
+            var held=archive.Reviews.HeldFrames().ToHashSet();
+            foreach(var r in all.Where(r=>blocked.Contains(r.Item.Work) || r.Item.Disposition.Contains("제외")))
+            {
+                held.Add(Digest(r.Store,r.Item));
+                if(r.Item.SourceDigest!=null)held.Add(r.Item.SourceDigest);
+            }
+            if(held.Count>0)
+            {
+                var copies=all.Where(r=>r.Item.SourceDigest!=null)
+                    .Select(r=>(File:Digest(r.Store,r.Item),Original:r.Item.SourceDigest!)).ToArray();
+                int previous;
+                do
+                {
+                    previous=held.Count;
+                    foreach(var pair in copies)
+                        if(held.Contains(pair.File) || held.Contains(pair.Original)){held.Add(pair.File);held.Add(pair.Original);}
+                }while(previous!=held.Count);
+            }
+            bool Allowed(Incident item)
+            {
+                if(item.Label=="" || blocked.Contains(item.Work) || item.Disposition.Contains("제외"))return false;
+                if(item.Disposition is "사용자 수정" or "사용자 확정" || item.Origin=="user")return true;
+                if(item.Origin is "stable" or "legacy-auto" || item.Origin=="legacy" && item.Result.StartsWith("이번 출력 정상 학습 · ",StringComparison.Ordinal))
+                    return Archive.IsNormal(item.Label) && archive.Reviews.Result(item.Work)==ReviewLog.Completed;
+                // Older directly labelled records predate Origin and completion logs.
+                return item.Origin=="legacy";
+            }
+            var labels=all.Where(r=>Allowed(r.Item) && (held.Count==0 || !held.Contains(Digest(r.Store,r.Item))) &&
                     (r.Item.SourceProcessing==Frame.Raw || stabilize && r.Item.SourceProcessing==Frame.Correction))
                 .GroupBy(r=>r.Item.Label).SelectMany(g=>Balanced(g).Select((row,i)=>(row,i)))
                 .OrderBy(e=>e.i).Select(e=>e.row).ToArray();
             foreach(var key in examples.Keys.ToArray())
                 if(!labels.Any(r=>r.Item.Id==key && r.Item.Label==examples[key].Label))examples.Remove(key);
+            var next=labels.Where(r=>ObservationIndex.Eligible(r.Item) &&
+                    (!Archive.IsNormal(r.Item.Label) || archive.Reviews.Result(r.Item.Work)==ReviewLog.Completed))
+                .Select(r=>r.Item.Id).ToHashSet();
+            foreach(var key in next.Except(eligible))examples.Remove(key);
+            eligible.Clear();eligible.UnionWith(next);
+            Regions.Keep(examples.Keys.Where(eligible.Contains).ToHashSet());
             pending=new(labels.Where(r=>!examples.ContainsKey(r.Item.Id)));
+            (revision,trainingRevision,reviewRevision)=version;
         }
         if(!pending.TryDequeue(out var entry))return;
         var item=entry.Item;
@@ -105,10 +152,13 @@ internal sealed class DefectTypes
         if(new FileInfo(path).Length>2_000_000)return;
         var bytes=File.ReadAllBytes(path);
         string digest=Convert.ToHexString(SHA256.HashData(bytes));
+        if(item.Digest!=null && item.Digest!=digest)return;
         var image=Frame.Prepare(Frame.Decode(bytes),stabilize,item.SourceProcessing);
         var tiles=new List<float[]>();
         if(wide.HasValue)vision.Scores(image,wide.Value,x=>tiles.Add(Unit(x)));
-        vision.Scores(Inspector.Crop(image,box),false,x=>examples[item.Id]=(item.Label,Unit(x),digest,tiles.ToArray()));
+        vision.Scores(Inspector.Crop(image,box),false,x=>examples[item.Id]=(item.Label,Unit(x),item.SourceDigest??digest,tiles.ToArray()));
+        if(eligible.Contains(item.Id))
+            Regions.Add(item,digest,image,box,vision,stabilize?Frame.Correction:Frame.Raw,examples[item.Id].Vector);
     }
 
     internal string? Local(float[] x,bool underHead=false,int tile=-1,int tileCount=0)

@@ -1,0 +1,68 @@
+<Window x:Class="LayerWatch.ReviewDesk" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ Title="검토·학습" Width="1050" Height="760" MinWidth="860" MinHeight="620" WindowStartupLocation="CenterOwner"
+ Background="#F1F4F8" Foreground="#172739" FontFamily="Malgun Gothic" FontSize="14" UseLayoutRounding="True">
+ <DockPanel Margin="18">
+  <DockPanel DockPanel.Dock="Top" Margin="2,0,0,14">
+   <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+    <Button Name="VideoButton" Content="영상 재생·저장" Click="Video"/>
+    <Button Name="Manage" Content="보관 관리" Click="More" Margin="8,0" AutomationProperties.Name="보관·내보내기 메뉴">
+     <Button.ContextMenu><ContextMenu><MenuItem Header="감지 기록 재생·내보내기" Click="Incidents"/>
+      <MenuItem Header="학습 사진 관리·내보내기" Click="Training"/><Separator/>
+      <MenuItem Header="보관 기간·용량 설정" Click="Policy"/>
+      <MenuItem Name="Reserve" Header="이 작업과 같은 날짜의 자료를 검증용으로 분리" Click="ReserveJob"/></ContextMenu></Button.ContextMenu>
+    </Button>
+    <Button Content="닫기" IsCancel="True"/>
+   </StackPanel>
+   <StackPanel><TextBlock Text="검토·학습" FontWeight="Bold" FontSize="22"/>
+    <TextBlock Name="Counts" Style="{StaticResource Small}" Margin="0,5,0,0" TextTrimming="CharacterEllipsis"/></StackPanel>
+  </DockPanel>
+  <TextBlock Name="Notice" DockPanel.Dock="Bottom" TextWrapping="Wrap" MinHeight="21" Margin="2,10,0,0" FontSize="13" Foreground="#2051A1"/>
+  <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="217"/><ColumnDefinition Width="12"/><ColumnDefinition/></Grid.ColumnDefinitions>
+   <Border Style="{StaticResource Panel}" Padding="12">
+    <DockPanel>
+     <TextBlock DockPanel.Dock="Top" Text="출력 작업" FontWeight="Bold" Margin="1,2,0,8"/>
+     <ComboBox DockPanel.Dock="Top" Name="Jobs" Height="34" DisplayMemberPath="Title" SelectionChanged="ChooseJob" AutomationProperties.Name="출력 작업"/>
+     <TextBlock DockPanel.Dock="Top" Name="Summary" TextWrapping="Wrap" Style="{StaticResource Small}" Margin="1,9,1,13"/>
+     <ComboBox DockPanel.Dock="Top" Name="Filter" Height="34" Margin="0,0,0,6" SelectionChanged="FilterChanged" AutomationProperties.Name="장면 필터">
+      <ComboBoxItem Content="주요 장면"/><ComboBoxItem Content="불량 표시"/><ComboBoxItem Content="미확인만"/><ComboBoxItem Content="학습 제외"/><ComboBoxItem Content="모든 장면"/><ComboBoxItem Content="두 판정이 다른 장면"/>
+     </ComboBox>
+     <ListBox Name="Scenes" BorderThickness="0" DisplayMemberPath="Title" FontSize="12" ScrollViewer.HorizontalScrollBarVisibility="Disabled" SelectionChanged="Jump" AutomationProperties.Name="작업 장면"/>
+    </DockPanel>
+   </Border>
+   <Border Grid.Column="2" Style="{StaticResource Panel}" Padding="14">
+    <DockPanel>
+     <DockPanel DockPanel.Dock="Top" Margin="0,0,0,10">
+      <TextBlock DockPanel.Dock="Right" Name="Source" FontSize="12" Foreground="#2254AD" FontWeight="SemiBold"/>
+      <TextBlock Name="Stamp" FontSize="15" FontWeight="Bold" TextTrimming="CharacterEllipsis"/>
+     </DockPanel>
+     <StackPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
+      <Canvas Name="Marks" Background="#EDF1F6" Height="7" Margin="5,0" SizeChanged="Draw"/>
+      <Slider Name="Seek" Minimum="0" TickFrequency="1" IsSnapToTickEnabled="True" IsMoveToPointEnabled="True" ValueChanged="Scrub" AutomationProperties.Name="장면 이동"/>
+      <TextBlock Name="Comparison" FontSize="13" FontWeight="SemiBold" Foreground="#904119" TextWrapping="Wrap" Margin="0,4,0,0"/>
+      <TextBlock Name="Evidence" Style="{StaticResource Small}" Margin="0,3,0,10" TextWrapping="Wrap"/>
+      <Border Background="#F1F5FB" CornerRadius="8" Padding="11">
+       <StackPanel Name="Editor">
+        <DockPanel Margin="0,0,0,9"><StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+         <Button Name="From" Content="시작" Click="SetFrom" Height="30" Padding="10,0"/>
+         <Button Name="To" Content="끝" Click="SetTo" Height="30" Padding="10,0" Margin="5,0"/>
+         <Button Content="한 장" Click="ClearRange" Height="30" Padding="10,0"/>
+        </StackPanel><TextBlock Name="Period" FontWeight="SemiBold" FontSize="13" TextTrimming="CharacterEllipsis"/></DockPanel>
+        <DockPanel>
+         <Button DockPanel.Dock="Right" Name="Save" Content="불량 저장" Style="{StaticResource Primary}" Margin="7,0,0,0" Click="Confirm"/>
+         <Button DockPanel.Dock="Right" Name="Undo" Content="되돌리기" Padding="9,0" Click="Revert"/>
+         <Button DockPanel.Dock="Right" Name="Skip" Content="학습 제외" Padding="9,0" Margin="7,0" Click="Exclude"/>
+         <Grid><ComboBox Name="Kind" Height="36" SelectionChanged="KindChanged" AutomationProperties.Name="불량 종류"/>
+          <TextBlock Name="Prompt" Margin="11,0,28,0" Foreground="#536780" Text="불량 종류 선택" IsHitTestVisible="False"/></Grid>
+        </DockPanel>
+       </StackPanel>
+      </Border>
+     </StackPanel>
+     <Border Background="#101B2C" CornerRadius="8"><Grid>
+      <Image Name="Photo" Stretch="Uniform"/>
+      <TextBlock Name="Empty" Foreground="#DAE4F0" TextAlignment="Center" TextWrapping="Wrap" Margin="15"/>
+     </Grid></Border>
+    </DockPanel>
+   </Border>
+  </Grid>
+ </DockPanel>
+</Window>

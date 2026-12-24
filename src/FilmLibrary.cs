@@ -11,6 +11,9 @@ namespace LayerWatch;
 
 internal sealed record Moment(long Ms,int Layer,float Score,string Event)
 {
+    public Guid JobId {get;init;}
+    public string? Digest {get;init;}
+    public Target? Target {get;init;}
     public string SourceProcessing {get;init;}=Frame.Raw;
     public string? AnalysisProcessing {get;init;}
     public float? Light {get;init;}
@@ -32,6 +35,7 @@ internal sealed class FilmLibrary(Archive archive,LapseOptions options)
     static readonly object cleanup=new();
     public string Folder=>options.Folder(archive);
     public Archive Training=>archive.Training;
+    internal Archive Records=>archive;
     public string Prepare()
     {
         if(!options.Valid)throw new InvalidDataException();
@@ -187,8 +191,9 @@ internal sealed class FilmLibrary(Archive archive,LapseOptions options)
     {
         var point=film.Frames[index];
         string reason=point.Event!=""?point.Event:point.Score>=.75?"고득점 검토":"출력 과정";
-        var item=Incident.Create($"타임랩스 · {point.Clock} · {reason} · {(point.View.HasValue?"위험":"AI")} {point.Score:P0}",null,film.Start.AddMilliseconds(point.Ms))
-            with {Film=film.Id,FrameIndex=index,Profile=film.Profile,Label=label,
+        var score=new Reading(point.Score,point.Light,point.Standard,false,false,false,point.View??0){Target=point.Target};
+        var item=Incident.Create($"타임랩스 · {point.Clock} · {reason} · {(point.View.HasValue?"위험":"AI")} {point.Score:P0}",score,film.Start.AddMilliseconds(point.Ms))
+            with {Film=film.Id,JobId=point.JobId,SourceDigest=point.Digest,FrameIndex=index,Profile=film.Profile,Label=label,Origin=label==""?"film":"user",
                 SourceProcessing=point.SourceProcessing,AnalysisProcessing=point.AnalysisProcessing};
         Training.Add(item,bytes,options.Quota);
         return item;

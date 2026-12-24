@@ -1,4 +1,4 @@
-# LayerWatch 1.6.8
+# LayerWatch 1.7.0 development
 
 Windows x64용 .NET 10 WPF 프로그램입니다. FlashForge AD5M Pro, OctoPrint, Klipper와 Moonraker, HTTP 카메라 경로를 C#으로 구현했습니다. 실행 시 Python이나 외부 AI 서버가 필요하지 않습니다.
 
@@ -12,10 +12,30 @@ Windows 10/11 x64, .NET 10 SDK, Visual Studio 2022 Build Tools의 MSVC x64 C++ �
 dotnet restore tests --locked-mode
 dotnet build tests -c Release --no-restore
 & '.\tests\bin\Release\net10.0-windows\win-x64\LayerWatch.Tests.exe'
-dotnet publish src -c Release --no-restore -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:PublishDir=..\out\LayerWatch-1.6.8
+dotnet publish src -c Release --no-restore -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:PublishDir=..\out\LayerWatch-1.7.0-dev
 ~~~
 
-배포 시 out\LayerWatch-1.6.8에서 LayerWatch.exe, LayerWatch.Video.dll, Models, Notices를 가져오고 사용법과 소스 ZIP을 함께 둡니다. 빌드 도구용 .lib 파일은 실행에 필요하지 않습니다. Data는 개인 폴더이며 배포하지 않습니다.
+배포 시 out\LayerWatch-1.7.0-dev에서 LayerWatch.exe, LayerWatch.Video.dll, Models, Notices를 가져오고 사용법과 소스 ZIP을 함께 둡니다. 빌드 도구용 .lib 파일은 실행에 필요하지 않습니다. Data는 개인 폴더이며 배포하지 않습니다.
+
+## 1.7 오프라인 검증
+
+빌드한 테스트 실행 파일에서 `--v17`은 학습 이력, 보류 검증, 예산, 요청 규격과 정지 조건을 검사합니다. 추가로 `--interlocks sample.jpg second.jpg`는 상태 재조회 중 영상 교체, 검증일 분리와 실제 위험도 복구를 확인합니다. 노즐 동반 이탈과 뭉침이 바뀌는 경우, 단순 추적·가림·다른 위치·중복 장면·다른 작업·판정 만료도 포함합니다. 아래 예시 JPEG를 준비한 뒤 `--advisor sample.jpg second.jpg`로 카메라 → ONNX → 메모리 내 HTTP 응답 → 모의 일시정지와 첫층 알림을 실행합니다. `--desk 출력폴더 second.jpg`는 기기 복원과 업데이트 확인을 격리한 WPF 창에서 루프백 프린터와 검토·학습·설정 동선을 검사합니다. 테스트에는 실제 API 키나 프린터가 필요 없습니다.
+
+`--held-replay 학습사본폴더 영상1.avi 영상2.avi`에는 평가 작업과 겹치지 않는 고정 사례 사본을 지정합니다. 같은 작업의 모든 구간을 통째로 분리하세요. 같은 프레임 해시가 발견되면 검증이 중단됩니다. 클립별 시간은 영상 시작 기준입니다.
+
+추가 회귀는 `--audit17 sample.jpg second.jpg`로 실행합니다. 모의 HTTP 1·3·5·10·15초 응답과 20초 지연 시 취소, 전송 중 불량 소멸과 작업 전환, 응답 전 영상 멈춤, 정지 직전 재조회 지연, 완료·영상 끊김이 같은 루프에 발생하는 조건, 자동 자료 순환과 인덱스 반영을 확인합니다. `--desk`는 오프라인·Auto 대기 상태의 예산 변경과 저장, 재연결·재동의 조건도 확인합니다.
+
+## Optional image provider contract
+
+- OpenAI uses [Responses image inputs](https://developers.openai.com/api/docs/guides/images-vision/) with [structured output](https://developers.openai.com/api/docs/guides/structured-outputs/), Bearer authentication and `store=false`. [GPT-6.1 Terra](https://developers.openai.com/api/docs/models/gpt-6.1-terra) is preselected. Other model IDs must support images and strict JSON Schema. No provider is called on initial setup.
+- Compatible servers use an exact HTTPS URL ending in `/chat/completions` or HTTP on loopback only. Use a server you control or trust. It must accept Bearer authentication, three JPEG data URLs as image_url content, max_tokens and strict response_format.json_schema with enums. It must return the chosen model ID and one assistant message with finish_reason=stop and matching ticket. See [LM Studio's Chat Completions documentation](https://lmstudio.ai/docs/developer/openai-compat/chat-completions) and [structured output example](https://lmstudio.ai/docs/developer/openai-compat/structured-output). Chat servers have their own logging, retention and pricing policies. Mock tests do not verify any live provider.
+- Credential binding includes the printer, camera resolution, crop, service endpoint and model. No redirects or transport retries. Local pause candidates trigger reviews. A separate early audit is opt-in and alert-only. Following a clear normal result, an opt-in recheck is bounded to one additional reservation within 12 seconds and requires continuous matching physical evidence and three fresh frames. A repeated normal or inconclusive reply cannot override that veto.
+- One request per printer. HTTP timeout is 15.5 seconds within a 17-second review. A matching defect must still be supported locally. For a validated first abstention (uncertain, kind none, matching ticket, schema and model), only a continuing physical event can authorize a local pause. This requires two distinct strong observations after the submitted triplet, with gaps under 2.1 seconds, and a post-reply capture within 2.1 seconds. One tracking-only frame can bridge nozzle motion but resets the pair. A full-region bed shift needs sustained registration. A lost tip, occluded camera, new job, late reply, invalid payload, network error or budget failure cannot authorize a pause. Preflight rechecks identity and job within 1.8 seconds and rejects a confirmation frame aged 2.1 seconds or more.
+- ObservationIndex keeps separate evaluation-only embeddings for the part, tracked nozzle and trailing path. The full image is processed once before cropping. Training coordinates require three continuous localizations and a matching point on the analysis image. The first-layer path needs a known direction and layer 1. User corrections invalidate dependent descriptors. Both the active risk and regional indexes exclude a held-out job, the other jobs recorded on those local dates and linked duplicates across dates. Manual confirmations remain distinct from unverified automatic normals. A change in the selected profile invalidates the existing index. Missing legacy coordinates are never invented. The new embeddings do not feed the pause decision.
+- Both modes recheck newly captured images during printer preflight. At most three catch-up analyses can run within the existing freshness limits. If a newer decoded frame is still waiting, the selected finding is lost or the local view becomes obscured, the pause is skipped. Tests use a delayed in-memory printer and local frames.
+- The per-request reservation is user-defined and debited before sending. Failed calls also consume it. Reported input and output token totals only include responses with valid usage fields. The report count shows coverage. All devices under one Windows account share the local ledger. Day and month totals roll over by local calendar. Lifetime and audit reservations carry over. To add a budget, explicitly raise the cap while keeping the existing total. Limits cannot enforce provider billing or track other clients. Set independent provider-side limits and verify the maximum cost of the selected model before enabling it.
+
+## 기존 회귀 검사
 
 기본 검사는 프린터에 연결하지 않습니다. 복합 판정의 경계값·연속 횟수·교차 감지와 60초 오탐 유예의 시작 및 해제 조건을 검사합니다. 예시 JPEG를 함께 지정하면 별도 스레드에서 디코딩한 카메라 영상의 확대 분석과 일시적인 프린터 조회 실패 후 복구도 검사합니다. 임시 감지 자료는 테스트 실행 파일 옆 Fixtures 하위의 고유 폴더에 생성합니다. 실제 사용자의 감지 기록과 알림 서비스에 접근하지 않습니다. Telegram과 ntfy는 메모리 내 모의 HTTP 처리기를 사용해 두 채널의 선택·사진 첨부·오류 처리를 검사합니다. 화면 검사에는 테스트 EXE에 --screens, 기존 출력 폴더, 예시 JPEG 경로를 차례로 전달합니다. 감시 화면·설정·저장 관리·휴대폰 알림·영상 재생 화면을 확인할 수 있습니다. 기존 프로그램을 감시 없이 연결하려면 LayerWatch.exe --preview를 사용합니다.
 

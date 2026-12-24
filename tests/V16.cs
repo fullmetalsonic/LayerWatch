@@ -237,10 +237,15 @@ internal static partial class Program
 
     // Replay only local, app-produced MJPEG. No saved credentials, learned
     // examples, device discovery or physical printer transport are used.
-    static async Task ReplayClips(string[] paths)
+    static async Task ReplayClips(string[] paths,Archive? prior=null)
     {
         using var light=new Vision(false);using var standard=new Vision(true);
         int index=0;
+        var existing=prior==null?Array.Empty<(Archive Store,Incident Item)>():new[]{prior,prior.Training}
+            .SelectMany(a=>a.List().Where(i=>i.Label!="").Select(i=>(Store:a,Item:i))).ToArray();
+        var hashes=existing.Select(x=>Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(x.Store.PathOf(x.Item,".jpg"))))).ToHashSet();
+        var profile=existing.GroupBy(x=>x.Item.Profile).OrderByDescending(g=>g.Count()).FirstOrDefault()?.Key??default;
+        if(prior!=null)Check(profile!=default && existing.Length>0,"frozen archive");
         foreach(var path in paths)
         {
             if(new FileInfo(path).Length is <224 or >36*1024*1024)throw new InvalidDataException();
@@ -249,7 +254,16 @@ internal static partial class Program
             if(pos<4 || us is <10000 or >2000000 || !data.AsSpan().StartsWith("RIFF"u8))throw new InvalidDataException();
             var job=print with{Seconds=180,Layer=12};
             var rec=new Recorder{Current=job,After=job with{Status="pause"}};
-            var settings=new Settings(Stabilize:true);var inspector=new Inspector(settings,light,standard);
+            var settings=new Settings(Stabilize:true);var inspector=new Inspector(settings,light,standard,prior,profile);
+            if(prior!=null)
+            {
+                var key=Path.GetFileName(path).Substring(5,8);
+                Check(!existing.Any(x=>x.Item.Time.LocalDateTime.ToString("yyyyMMdd")==key),"whole recording day held out");
+                var types=(DefectTypes)typeof(Inspector).GetField("types",System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Instance)!.GetValue(inspector)!;
+                for(int i=0;i<existing.Length;i++)types.Learn(prior,profile,settings.Box,standard,settings.Wide,true);
+                Check(types.Count>1,"personal features initialized");
+                Console.WriteLine($"holdout examples={types.Count}");
+            }
             var guard=new Guard(rec,settings);var pace=new AnalysisPace();
             int n=0,seen=0;long due=0;float max=0;
             string reason="none";
@@ -260,6 +274,7 @@ internal static partial class Program
                 long at=10000+(long)n++*us/1000;
                 if(at>=due)
                 {
+                    if(prior!=null)Check(!hashes.Contains(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(data.AsSpan(pos+8,len)))),"same frame leaked into evaluation");
                     var img=Frame.Decode(data.AsSpan(pos+8,len).ToArray());
                     var views=inspector.Check(img,job,at);seen++;
                     var peak=views.Max(r=>r.Risk);max=Math.Max(max,peak);

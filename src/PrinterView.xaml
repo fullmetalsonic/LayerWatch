@@ -7,9 +7,8 @@
      <StackPanel>
       <DockPanel>
        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-        <Button Content="타임랩스" Click="OpenFilms" Margin="0,0,7,0" Padding="12,0"/>
-        <Button Content="감지 기록" Click="OpenPhotos" Margin="0,0,7,0" Padding="12,0"/>
-        <Button Name="PhoneButton" Content="휴대폰 알림" Click="PhoneClick" Margin="0,0,7,0"/>
+        <Button Name="ReviewButton" Content="검토·학습" Click="ReviewClick" Margin="0,0,7,0" Padding="14,0" ToolTip="작업별 타임라인, 감지 기록과 학습 자료"/>
+        <Button Name="PhoneButton" Content="보조 AI 설정" Click="AdvisorClick" Margin="0,0,7,0"/>
         <Button Name="ConnectButton" Content="연결 확인" Click="ConnectClick" MinWidth="96" Background="#E6EEFC" Foreground="#1A4CAD"/>
        </StackPanel>
        <Button Name="Choose" DockPanel.Dock="Left" Content="연결 방식  ·  AD5M Pro" Click="ChooseConnection" Padding="11,0" Margin="0,0,12,0"
@@ -61,7 +60,7 @@
          <Border AutomationProperties.Name="프린터 실시간 카메라">
           <Border.Background><ImageBrush x:Name="Preview" Stretch="Uniform"/></Border.Background>
          </Border>
-         <Button Name="SampleButton" IsEnabled="False" Content="사례 저장" VerticalAlignment="Bottom" HorizontalAlignment="Right" Margin="14" Height="31" Click="SaveExample" Background="#DD192C42" Foreground="White" ToolTip="현재 화면을 학습용 미분류 사진으로 저장합니다."/>
+         <Button Name="SampleButton" IsEnabled="False" Content="사진 저장" VerticalAlignment="Bottom" HorizontalAlignment="Right" Margin="14" Height="31" Click="SaveExample" Background="#DD192C42" Foreground="White" ToolTip="현재 화면을 미분류 사진으로 보관합니다."/>
          <Border Background="#D4121F2F" Margin="14" Padding="10,6" HorizontalAlignment="Left" VerticalAlignment="Top" CornerRadius="6">
           <StackPanel Orientation="Horizontal"><Ellipse Name="CamDot" Width="7" Height="7" Fill="#97A8C0" Margin="0,0,7,0"/>
            <TextBlock Name="CamTag" Text="카메라 대기" Foreground="White" FontSize="12"/></StackPanel>
@@ -131,7 +130,14 @@
           <TextBlock Name="ProtectionInfo" TextWrapping="Wrap" Visibility="Collapsed" Foreground="#8B4513" FontSize="12" Margin="0,6,0,0"/>
          </StackPanel>
         </Border>
+        <Button Name="Flag" Content="불량 표시" IsEnabled="False" FontWeight="Bold" FontSize="16" Height="45" Click="FlagClick" Background="#FFE7DB" Foreground="#9A351B" ToolTip="불량 구간과 종류를 표시합니다. 프린터에 명령을 보내지 않습니다."/>
+        <TextBlock Name="LearnState" Text="안정 구간은 완료 확인 후 학습" Margin="0,7,0,0" TextWrapping="Wrap" Style="{StaticResource Small}"/>
+        <TextBlock Name="AssistState" Text="로컬 판정" Foreground="#255993" FontWeight="SemiBold" Margin="0,4,0,7" FontSize="13" TextWrapping="Wrap"/>
         <StackPanel Name="Options">
+         <CheckBox Name="AutoPause" Margin="0,5,0,0" Content="불량 감지 시 자동 일시정지" IsChecked="False" FontWeight="Bold"/>
+         <TextBlock Name="OptionHint" Style="{StaticResource Small}" Margin="0,5,0,7" TextWrapping="Wrap"/>
+         <Expander Header="세부 판정 기준" FontSize="13" Foreground="#345276">
+          <StackPanel Margin="0,7,0,0">
          <DockPanel><TextBlock Text="분석 모델" FontSize="13" FontWeight="SemiBold"/>
           <ComboBox Name="Model" SelectedIndex="0" Width="191" HorizontalAlignment="Right" AutomationProperties.Name="AI 모델">
            <ComboBoxItem Content="복합  ·  Light + Standard"/><ComboBoxItem Content="Light"/><ComboBoxItem Content="Standard"/>
@@ -144,8 +150,8 @@
          <Slider Name="Required" Minimum="2" Maximum="10" Value="3" TickFrequency="1" AutoToolTipPlacement="TopLeft" AutomationProperties.Name="연속 감지 횟수"/>
          <TextBlock Name="RuleHint" Style="{StaticResource Small}" FontWeight="SemiBold" Margin="0,5,0,0" TextWrapping="Wrap" Text="한 모델 85% × 5회   ·   동시 90% × 2회"/>
          <CheckBox Name="Wide" Margin="0,9,0,0" Content="베드 양쪽까지 넓게 분석" IsChecked="True"/>
-         <CheckBox Name="AutoPause" Margin="0,10,0,0" Content="불량 감지 시 자동 일시정지" IsChecked="False" FontWeight="Bold"/>
-         <TextBlock Name="OptionHint" Style="{StaticResource Small}" Margin="0,7,0,0" TextWrapping="Wrap" Text="감지 시 알림과 사진만 남기고 출력은 계속합니다."/>
+          </StackPanel>
+         </Expander>
         </StackPanel>
        </StackPanel>
       </DockPanel>

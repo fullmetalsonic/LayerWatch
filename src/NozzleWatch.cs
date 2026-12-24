@@ -12,13 +12,25 @@ internal enum Physical { None, Tracking, Carried, Blob, Displaced }
 internal sealed class NozzleWatch
 {
     const int W=320,H=240;
-    internal readonly record struct Tip(int X,int Y,int Width,int Depth,int Head);
+    internal readonly record struct Tip(int X,int Y,int Width,int Depth,int Head)
+    {
+        // Positions are in the same normalized 320×240 image used by Locate.
+        internal bool Inside(Region region,int w,int h,int view)
+        {
+            int x=X*w/W,y=Y*h/H;
+            bool Contains(System.Windows.Int32Rect r)=>x>=r.X && x<r.X+r.Width && y>=r.Y && y<r.Y+r.Height;
+            return Contains(region.Pixels(w,h)) && (view is -1 or 0 ||
+                view>0 && view<=Vision.TileCount(w,h) && Contains(Vision.Tile(w,h,view-1)));
+        }
+        internal bool Continues(Tip before)=>Math.Abs(Y-before.Y)<=5 && Math.Abs(X-before.X)<=32 &&
+            Math.Abs((X-before.X)-(Head-before.Head))<=8;
+    }
     readonly Queue<(long At,Tip Tip)> history=new();
     byte[]? previous;
     long last;
     internal Tip? Current {get;private set;}
     internal bool FollowsHead {get;private set;}
-    public void Reset(){history.Clear();previous=null;Current=null;last=0;FollowsHead=false;}
+    public void Reset(){history.Clear();previous=null;Current=null;last=0;FollowsHead=false;continuous=direction=0;prior=null;}
 
     static Tip? Locate(byte[] a,Region area)
     {
@@ -69,7 +81,18 @@ internal sealed class NozzleWatch
         return result;
     }
 
-    public Physical Check(BitmapSource image,Region area,long at)
+    // Only attach training coordinates to a continuous, unambiguous track.
+    // A lost tip breaks this window even if the older motion history is retained.
+    int continuous;
+    Tip? prior;
+    int direction;
+    internal Target? TargetFor(BitmapSource input,Region box,int layer)
+    {
+        if(continuous<3 || Current is not {} tip || !tip.Inside(box,input.PixelWidth,input.PixelHeight,0))return null;
+        if(Locate(Gray(input),box) is not {} measured || Math.Abs(measured.X-tip.X)>3 || Math.Abs(measured.Y-tip.Y)>3)return null;
+        return new(measured,direction,input.PixelWidth,input.PixelHeight,layer,box);
+    }
+    static byte[] Gray(BitmapSource image)
     {
         int w=image.PixelWidth,h=image.PixelHeight;
         var pixels=new byte[w*h*3];image.CopyPixels(pixels,w*3,0);
@@ -80,7 +103,26 @@ internal sealed class NozzleWatch
             int i=((y*h/H)*w+x*w/W)*3;
             gray[y*W+x]=(byte)((pixels[i]+2*pixels[i+1]+pixels[i+2])/4);
         }
-        return Track(gray,area,at);
+        return gray;
+    }
+    public Physical Check(BitmapSource image,Region area,long at)
+    {
+        long gap=at-last;
+        var result=Track(Gray(image),area,at);
+        direction=0;
+        if(result!=Physical.None && Current is {} tip)
+        {
+            if(prior is {} p && gap is >0 and <2600 && tip.Continues(p))
+            {
+                continuous++;
+                if(Math.Abs(tip.X-p.X)>=4 && Math.Sign(tip.X-p.X)==Math.Sign(tip.Head-p.Head))
+                    direction=Math.Sign(tip.X-p.X);
+            }
+            else continuous=1;
+            prior=tip;
+        }
+        else {continuous=0;prior=null;}
+        return result;
     }
 
     internal Physical Track(byte[] gray,Region area,long at)

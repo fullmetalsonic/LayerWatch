@@ -1,6 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json.Serialization;
 using System.IO.Compression;
 using System.Linq;
 using System.Text.Json;
@@ -11,6 +14,18 @@ namespace LayerWatch;
 internal sealed record Incident(string Id,DateTimeOffset Time,string Result,Reading? Scores,string Label="",Guid Profile=default,
     Guid Film=default,int FrameIndex=-1)
 {
+    public Guid JobId {get;init;}
+    public string Origin {get;init;}="legacy";
+    public string? Digest {get;init;}
+    public string? SourceDigest {get;init;}
+    public string? LocalSuggestion {get;init;}
+    public bool Disagreement {get;init;}
+    public string? TerraSuggestion {get;init;}
+    [JsonIgnore] public Guid Work=>JobId!=default?JobId:Film!=default?Film:new Guid(SHA256.HashData(Encoding.UTF8.GetBytes(Id)).AsSpan(0,16));
+    [JsonIgnore] public string Disposition {get;init;}="";
+    [JsonIgnore] public bool Automatic=>Origin=="stable" && (Disposition=="자동 정상" ||
+        Label=="" && (Disposition=="" || Disposition.StartsWith("후보 · ")));
+    [JsonIgnore] public bool Protected=>!Automatic && (Label!="" || Disposition.Contains("제외") || Disposition==ReviewLog.Holdout);
     public string SourceProcessing {get;init;}=Frame.Raw;
     public string? AnalysisProcessing {get;init;}
     public static Incident Create(string result,Reading? scores,DateTimeOffset time) =>
@@ -19,12 +34,14 @@ internal sealed record Incident(string Id,DateTimeOffset Time,string Result,Read
     public string Title=>$"{Time.LocalDateTime:MM.dd  HH:mm:ss}   {(Label.Length==0?"미분류":Label)}";
 }
 
-internal sealed class Archive(string root)
+internal sealed class Archive(string root,ReviewLog? reviews=null)
 {
     public static Archive Local=>Storage.Default.Records;
     internal string Folder=>root;
-    readonly Lazy<Archive> samples=new(()=>new(Path.Combine(root,"Training")));
-    public Archive Training=>samples.Value;
+    readonly Lazy<ReviewLog> log=new(()=>reviews??new ReviewLog(root));
+    public ReviewLog Reviews=>log.Value;
+    Archive? samples;
+    public Archive Training {get{lock(gate)return samples??=new(Path.Combine(root,"Training"),Reviews);}}
     readonly object gate=new();
     static readonly Regex validName=new(@"\ALW1[123]_\d{8}_\d{6}_\d{3}_[a-f0-9]{8}\z");
     public int Revision {get;private set;}
@@ -51,7 +68,7 @@ internal sealed class Archive(string root)
                 try
                 {
                     var item=JsonSerializer.Deserialize<Incident>(File.ReadAllBytes(path));
-                    if(item!=null && item.Id==name && item.Result!=null && Tags.Contains(item.Label))list.Add(item);
+                    if(item!=null && item.Id==name && item.Result!=null && Tags.Contains(item.Label))list.Add(Reviews.Resolve(item));
                 }
                 catch(JsonException) { }
             }
@@ -60,22 +77,29 @@ internal sealed class Archive(string root)
     }
 
     // Only records with matching application-generated metadata are eligible.
-    // A label protects the entire record even when the limit is exceeded.
-    public int Prune(Settings settings,long reserve=0,string? protect=null)
+    // Keep human labels, exclusions and held-out originals. Only the automatic pool rotates.
+    public int Prune(Settings settings,long reserve=0,string? protect=null,bool automatic=false)
     {
         lock(gate)
+        lock(Reviews.SyncRoot) // Serialize retention decisions with manual corrections and holdouts.
         {
             if(Directory.Exists(root) && File.GetAttributes(root).HasFlag(FileAttributes.ReparsePoint))
                 throw new IOException("감지 폴더가 링크입니다.");
             var rows=List().Select(i=>(Item:i,Size:Bytes(i))).Reverse().ToArray();
             long total=rows.Sum(r=>r.Size),limit=(long)settings.LimitMb*1024*1024;
-            long fixedSize=rows.Where(r=>r.Item.Label.Length>0 || r.Item.Id==protect).Sum(r=>r.Size);
-            if(reserve>0 && fixedSize+reserve>limit)throw new ArchiveFull();
+            long fixedSize=rows.Where(r=>r.Item.Protected || r.Item.Id==protect).Sum(r=>r.Size);
+            long autoBytes=rows.Where(r=>r.Item.Automatic).Sum(r=>r.Size)+(automatic?reserve:0);
+            if(reserve>0 && (fixedSize+reserve>limit || automatic && reserve>limit/2))throw new ArchiveFull();
             var cutoff=DateTimeOffset.Now.AddDays(-settings.KeepDays);
             int removed=0;
-            foreach(var row in rows)
+            var newest=rows.Where(r=>r.Item.Automatic).GroupBy(r=>r.Item.Work).Select(g=>g.Last().Item.Id).ToHashSet();
+            // Expired first. Under pressure remove redundant samples before the last example of each job.
+            foreach(var row in rows.OrderBy(r=>r.Item.Time<cutoff?0:r.Item.Automatic?newest.Contains(r.Item.Id)?2:1:3))
             {
-                if(row.Item.Id==protect || row.Item.Label!="" || (row.Item.Time>=cutoff && total+reserve<=limit))continue;
+                if(row.Item.Id==protect || row.Item.Protected ||
+                    row.Item.Time>=cutoff && total+reserve<=limit && (!row.Item.Automatic || autoBytes<=limit/2))continue;
+                if(row.Item.Automatic)autoBytes-=row.Size;
+                Revision++;
                 foreach(string ext in new[]{".avi",".jpg",".json"}) File.Delete(PathOf(row.Item,ext));
                 total-=row.Size;
                 removed++;
@@ -89,11 +113,12 @@ internal sealed class Archive(string root)
         lock(gate)
         {
             Directory.CreateDirectory(root);
+            item=item with {Digest=Convert.ToHexString(SHA256.HashData(jpeg))};
             byte[] meta=JsonSerializer.SerializeToUtf8Bytes(item);
-            Prune(settings,jpeg.Length+meta.Length);
+            Prune(settings,jpeg.Length+meta.Length,automatic:item.Automatic);
             using(var f=new FileStream(PathOf(item,".json"),FileMode.CreateNew,FileAccess.Write)) f.Write(meta);
             using(var f=new FileStream(PathOf(item,".jpg"),FileMode.CreateNew,FileAccess.Write)) f.Write(jpeg);
-            if(item.Label!="")Revision++;
+            if(item.Label!="" || Reviews.Changes(item.Work).Length>0)Revision++;
         }
     }
     public void AddClip(Incident item,IReadOnlyList<Shot> frames,int w,int h,Settings settings)
@@ -112,7 +137,12 @@ internal sealed class Archive(string root)
         lock(gate)
         {
             if(!Tags.Contains(tag) || !File.Exists(PathOf(item,".jpg")))throw new InvalidDataException();
-            var marked=item with {Label=tag};
+            if(item.JobId!=default || Reviews.Changes(item.Work).Length>0)
+            {
+                Reviews.Mark(item.Work,item.Time,item.Time,tag,item.Id);
+                return List().Single(i=>i.Id==item.Id);
+            }
+            var marked=item with {Label=tag,Origin="user"};
             Storage.Replace(PathOf(item,".json"),JsonSerializer.SerializeToUtf8Bytes(marked));
             Revision++;
             return marked;
@@ -128,7 +158,8 @@ internal sealed class Archive(string root)
             foreach(var i in marked)
             {
                 zip.CreateEntryFromFile(PathOf(i,".jpg"),i.Label+"/"+i.Id+".jpg",CompressionLevel.NoCompression);
-                zip.CreateEntryFromFile(PathOf(i,".json"),i.Label+"/"+i.Id+".json");
+                using var stream=zip.CreateEntry(i.Label+"/"+i.Id+".json").Open();
+                JsonSerializer.Serialize(stream,i with {Origin=i.Disposition==""?i.Origin:i.Disposition});
             }
             return marked.Length;
         }

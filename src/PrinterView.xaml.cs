@@ -31,7 +31,7 @@ public partial class PrinterView:UserControl
     internal bool Unread {get;private set;}
     internal Update? Last {get;private set;}
     internal string? LastAlert {get;private set;}
-    internal string Mode=>server?.ViewOnly==true?"카메라 전용":(current??Selection()).AutoPause && Last?.Job is not ({CanPause:false} or {Running:true,Progress:1})?"자동 정지":"알림 전용";
+    internal string Mode=>server?.ViewOnly==true?"카메라 전용":(current??Selection()).AutoPause && Last?.Job is not ({CanPause:false} or {Running:true,Progress:1})?((current??Selection()).Terra?.Enabled==true?"자동 정지 · 보조 AI 검토":"자동 정지"):"알림 전용";
     internal Frame? Latest=>shown;
     internal Pairing? Bound=>bound;
     readonly CancellationTokenSource lifetime=new();
@@ -127,6 +127,10 @@ public partial class PrinterView:UserControl
     internal void Refresh()
     {
         ModeBadge.Text=(Connected?TypeName+"   ·   ":"")+Mode+(Last?.PeriodMs>0?$"   ·   분석 주기 {Last.PeriodMs/1000d:0.##}초":"");
+        var opts=current??Selection();
+        LearnState.Text=session?.Learning??(opts.AutoLearn && opts.Film.Samples?"안정 구간은 완료 확인 후 학습":"자동 학습 꺼짐");
+        AssistState.Text=opts.Terra?.Enabled==true?(session?.AdvisorStatus??"보조 AI 대기"):"로컬 판정";
+        Flag.IsEnabled=shown!=null || session?.Recent().Length>0;
         FilmStatus.Text=preferences.Film.Enabled?"타임랩스  "+(session?.Lapse?.Status??"대기"):"";
         Tile.Sync();
         host.RefreshCounts();
@@ -184,7 +188,7 @@ public partial class PrinterView:UserControl
         ThresholdLabel.Text=$"{Threshold.Value:0}%";
         RequiredLabel.Text=$"{Required.Value:0}회";
         Consecutive.Text=$"0 / {Required.Value:0}회";
-        OptionHint.Text=s.AutoPause?(s.Motion?"AI 저점수에서도 이탈·뭉침 추적 시 정지 가능":"일반 2초 · 집중 1초 · 재개는 직접 해 주세요."):"감지 시 알림과 사진만 남기고 출력은 계속합니다.";
+        OptionHint.Text=s.Terra?.Enabled==true?(s.AutoPause?"보조 AI 정상 시 보류 · 판단 보류 시 이탈·뭉침 지속 확인":"로컬 알림 전용 · 정지 검토는 요청하지 않습니다."):s.AutoPause?(s.Motion?"AI 저점수에서도 이탈·뭉침 추적 시 정지 가능":"일반 2초 · 집중 1초 · 재개는 직접 해 주세요."):"감지 시 알림과 사진만 남기고 출력은 계속합니다.";
     }
     Settings Selection()=>preferences with {
         Standard=Model.SelectedIndex==2,Dual=Model.SelectedIndex==0,Wide=Wide.IsChecked==true,
@@ -214,21 +218,36 @@ public partial class PrinterView:UserControl
         }
         catch {Note("자동 정리 실패 · 저장 폴더를 확인하세요.");}
     }
-    void OpenPhotos(object sender,RoutedEventArgs e)=>new Records(Store.Records,session?.Detector.Protection){Owner=host,Title=Alias+"  ·  감지 기록"}.ShowDialog();
-    async void OpenFilms(object sender,RoutedEventArgs e)
+    async void AdvisorClick(object sender,RoutedEventArgs e)=>await Configure(4);
+    async void ReviewClick(object sender,RoutedEventArgs e)=>await Review(false);
+    async void FlagClick(object sender,RoutedEventArgs e)=>await Review(true);
+    internal ReviewDesk OpenReview(bool flag)
     {
-        var films=new Films(Store.Records,preferences.Film,FilmStatus.Text){Owner=host,Title=Alias+"  ·  타임랩스"};
-        films.ShowDialog();
-        if(films.SettingsRequested && !closing && !Busy)await Configure(3);
+        var snapshots=session?.Recent()??[];
+        if(flag && shown is {} f && Environment.TickCount64-f.At is >=0 and <4200 &&
+            (snapshots.Length==0 || session?.ActiveJob!=default && (DateTimeOffset.Now-snapshots[^1].Sample.Time).TotalSeconds>2.5 &&
+                !snapshots[^1].Bytes.AsSpan().SequenceEqual(f.Jpeg)))
+            snapshots=[..snapshots,(Incident.Create("현재 장면",null,DateTimeOffset.Now) with {
+                JobId=session?.ActiveJob??default,Profile=bound?.Profile??default,Origin="live",AnalysisProcessing=f.AnalysisProcessing},f.Jpeg)];
+        return new ReviewDesk(Store.Records,preferences.Film,session?.Detector.Protection,flag?snapshots:null);
     }
-    async void PhoneClick(object sender,RoutedEventArgs e)=>await Configure(2);
+    async Task Review(bool flag)
+    {
+        try
+        {
+            var window=OpenReview(flag);window.Owner=host;
+            window.ShowDialog();
+            if(window.SettingsRequested && !closing && !Busy)await Configure(3);
+        }
+        catch{Note("검토 화면을 열 수 없습니다. 저장 위치를 확인하세요.");}
+    }
     async void SettingsClick(object sender,RoutedEventArgs e)=>await Configure(0);
     async Task Configure(int tab)
     {
-        var dialog=new Preferences(Selection(),mobile,shown?.Image,tab,Store,server?.ViewOnly==true){Owner=host,Title=Alias+"  ·  설정"};
+        var dialog=new Preferences(Selection(),mobile,shown?.Image,tab,Store,server?.ViewOnly==true,session!=null?bound?.Profile??default:default){Owner=host,Title=Alias+"  ·  설정"};
         if(dialog.ShowDialog()!=true)return;
         preferences=dialog.Options;
-        Refresh();
+        Labels();Refresh();
         mobile=dialog.Channels;
         CleanArchive();
         Note("설정 저장 · 휴대폰 알림 "+(mobile.Telegram||mobile.Ntfy?"사용":"꺼짐"));
@@ -245,8 +264,8 @@ public partial class PrinterView:UserControl
         if(shown==null || Environment.TickCount64-shown.At>4200){Note("실시간 영상 수신 후 다시 시도하세요.");return;}
         try
         {
-            Store.Records.Add(Incident.Create("직접 저장한 사례",null,DateTimeOffset.Now) with {Profile=bound?.Profile??default,AnalysisProcessing=shown.AnalysisProcessing},shown.Jpeg,preferences);
-            Note("사례 저장 완료 · 감지 기록에서 실제 상태를 분류하세요.");
+            Store.Records.Add(Incident.Create("직접 저장한 사례",null,DateTimeOffset.Now) with {Profile=bound?.Profile??default,JobId=session?.ActiveJob??default,Origin="manual",AnalysisProcessing=shown.AnalysisProcessing},shown.Jpeg,preferences);
+            Note("사진 저장 완료 · 검토·학습에서 확인하세요.");
         }
         catch(ArchiveFull){Alert("저장 한도에 도달했습니다. 보호 자료와 한도를 확인하세요.");}
         catch {Note("사례 사진을 저장할 수 없습니다.");}
@@ -291,6 +310,7 @@ public partial class PrinterView:UserControl
         shown=frame;
         Tile.ShowFrame(frame);
         SampleButton.IsEnabled=live;
+        Flag.IsEnabled=live || session?.Recent().Length>0;
         Preview.ImageSource=frame?.Preview;
         IdleScreen.Visibility=live?Visibility.Collapsed:Visibility.Visible;
         CamTag.Text=!live?"카메라 대기":frame?.Adjusted!=null?"실시간 영상 · 밝기 보정":"실시간 영상";
@@ -335,8 +355,13 @@ public partial class PrinterView:UserControl
         if(session?.Armed==true && j is {Running:true,Progress:1})
             Hint.Text="진행률 100% · 프린터가 출력 완료를 알릴 때까지 알림 전용으로 감시합니다.";
         else if(session?.Armed==true && server?.Type==LinkType.Moonraker && current?.AutoPause==true && j?.Running==true)
-            Hint.Text=j.CanPause?"감시 중 · 불량이 연속 감지되면 일시정지합니다. 재개는 직접 해 주세요.":
+            Hint.Text=j.CanPause?WatchHint():
                 "일시정지 기능을 확인할 수 없어 알림 전용으로 감시합니다. Klipper의 pause_resume 설정을 확인하세요.";
+        if(session!=null)
+        {
+            LearnState.Text=session.Learning;
+            AssistState.Text=session.AdvisorStatus;
+        }
         Breakdown.Text=u.Analysis?.Detail??((current??Selection()).ModelName+"  ·  분석 대기");
         PatternState.Text=u.Analysis?.Signals??"";
         if(u.Analysis is {Pattern:Texture.Repeating,Early:false,Moved:false} && (current??Selection()).Dual)
@@ -462,16 +487,17 @@ public partial class PrinterView:UserControl
         if(connection!=null) {Stop(); if(run!=null) await run;}
         if(!closing) await Begin(true);
     }
-    string WatchHint()=>current?.AutoPause==true?"감시 중에는 출력 불량이 연속 감지되면 한 번 일시정지합니다. 재개는 프린터 또는 앱에서 해 주세요.":"알림 전용으로 감시 중입니다. 출력은 자동으로 멈추지 않습니다.";
+    string WatchHint()=>current?.Terra?.Enabled==true?
+        (current.AutoPause?"보조 AI가 정상이면 정지하지 않습니다. 판단을 보류하면 새 영상에서 이탈·뭉침이 계속 확인될 때만 멈춥니다. 통신 오류 시 알림만 보냅니다.":"로컬 알림 전용입니다. 보조 AI에 정지 검토를 요청하지 않습니다."):current?.AutoPause==true?"감시 중에는 출력 불량이 연속 감지되면 한 번 일시정지합니다. 재개는 프린터 또는 앱에서 해 주세요.":"알림 전용으로 감시 중입니다. 출력은 자동으로 멈추지 않습니다.";
     void Arm()
     {
         if(session==null || current==null)return;
         session.Automatic=Automatic;
-        session.LearnCurrent=learnCurrent && Store==Storage.Default && !Automatic && !current.AutoPause &&
+        bool requested=learnCurrent && Store==Storage.Default && !Automatic && !current.AutoPause &&
             current.Film.Enabled && current.Film.Samples && Last?.Job?.Running==true;
         learnCurrent=false;
         session.Armed=true;
-        Hint.Text=session.LearnCurrent?"알림 전용 · 이번 출력에서 정상 사례와 일치하는 장면만 추가 학습합니다.":WatchHint();
+        Hint.Text=requested && current.AutoLearn?"알림 전용 · 안정된 장면은 완료 확인 후 학습합니다.":WatchHint();
         Note(current.AutoPause?"감시 시작 · 자동 일시정지 사용":"감시 시작 · 알림 전용");
         WatchState.Text="다음 판정 대기 중";
         Badge("감시 대기",good);
@@ -553,7 +579,8 @@ public partial class PrinterView:UserControl
             session=new WatchSession(printer,settings,u=>Ui(()=>ShowUpdate(u)),ShowLatest,m=>Ui(()=>{
                 if(m.StartsWith("보관 한도 도달") || m.StartsWith("감지 기록 저장 실패")) Alert(m);
                 else Note(m);
-            }),()=>mobile,Store.Records,bound.Profile,()=>Alias);
+            }),()=>mobile,Store.Records,bound.Profile,()=>Alias,settings.Terra is {Enabled:true} opt?
+                new TerraClient(opt,TerraBudget.Shared,()=>TerraVault.Read(Store,opt)):null);
             var watcher=session;
             Controls(true);
             Badge("미리보기",blue);

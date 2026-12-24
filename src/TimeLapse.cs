@@ -23,6 +23,7 @@ internal sealed class TimeLapse
     long start,last,regular,peak;
     bool congested,above;
     volatile bool paused;
+    internal Guid JobId {get;set;}
     public string Status {get=>paused?"촬영 일시정지":field;private set;}="촬영 대기";
     public TimeLapse(Archive archive,Guid profile,LapseOptions options,Action<string> note)
     {
@@ -59,7 +60,8 @@ internal sealed class TimeLapse
         above=high;
         if(frame.At<=last || (!due && !highlight))return;
         var point=new Moment(frame.At-start,current.Layer,score,alert) {
-            Light=reading?.Light,Standard=reading?.Standard,View=reading?.View,Signal=reading?.Signals,
+            JobId=JobId,Digest=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(frame.Jpeg)),
+            Target=reading?.Target,Light=reading?.Light,Standard=reading?.Standard,View=reading?.View,Signal=reading?.Signals,
             AnalysisProcessing=frame.AnalysisProcessing};
         int allowance=learn && options.Samples && current.Running && run==1?SampleAllowance(firstProgress,current.Progress):0;
         if(!input.Writer.TryWrite((run,point,frame.Jpeg,DateTimeOffset.Now,allowance)))
@@ -134,7 +136,7 @@ internal sealed class TimeLapse
                         if(!learned.Any(old=>FilmLibrary.Similar(old,key)))
                         {
                             var sample=Incident.Create($"이번 출력 정상 학습 · {item.Point.Clock} · 위험 {item.Point.Score:P0}",null,item.Date)
-                                with {Profile=profile,Film=journal.Id,FrameIndex=journal.Count-1,Label=Archive.Normal,
+                                with {Profile=profile,Film=journal.Id,FrameIndex=journal.Count-1,Label=Archive.Normal,Origin="legacy-auto",
                                     SourceProcessing=item.Point.SourceProcessing,AnalysisProcessing=item.Point.AnalysisProcessing};
                             library.Training.Add(sample,item.Jpeg,options.Quota);
                             learned.Add(key);

@@ -20,7 +20,8 @@ public partial class MainWindow:Window
     bool selecting,closing,finished;
     int page;
     PrinterView? latestAlert;
-    public MainWindow()
+    public MainWindow():this(true){}
+    internal MainWindow(bool startup)
     {
         InitializeComponent();
         Height=Math.Min(Height,SystemParameters.WorkArea.Height);
@@ -33,7 +34,7 @@ public partial class MainWindow:Window
         };
         tray.DoubleClick+=(_,_)=>Restore();
         tray.BalloonTipClicked+=(_,_)=>{Restore();OpenNotice();};
-        Loaded+=FirstOpen;
+        if(startup)Loaded+=FirstOpen;
         SizeChanged+=(_,_)=>{if(IsWall)PlaceTiles();};
         Closing+=CloseWindow;
     }

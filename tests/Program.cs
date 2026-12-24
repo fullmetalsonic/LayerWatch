@@ -22,21 +22,29 @@ internal static partial class Program
     sealed class Recorder : ICameraPrinter
     {
         public byte[]? Photo;
+        public volatile bool FreezeVideo;
         public async Task ReadCamera(Action<byte[]> publish,CancellationToken ct)
         {
             if(Photo==null) throw new InvalidOperationException();
             // Distinct MJPEG packets carrying the same reference image.
             for(int i=0;;i++)
             {
-                publish([255,216,255,254,0,3,(byte)i,.. Photo.AsSpan(2)]);
+                if(!FreezeVideo)publish([255,216,255,254,0,3,(byte)i,.. Photo.AsSpan(2)]);
                 await Task.Delay(400,ct);
             }
         }
         public int Sent;
+        public long PausedAt;
+        public int PreflightMs;
+        public Action? OnPreflight;
         public int FailReads;
         public bool RejectIdentity,LostAck;
         public Job Current=print,After=paused;
-        public Task ConfirmIdentity(CancellationToken ct) => RejectIdentity?Task.FromException(new InvalidDataException()):Task.CompletedTask;
+        public Task ConfirmIdentity(CancellationToken ct)
+        {
+            OnPreflight?.Invoke();
+            return RejectIdentity?Task.FromException(new InvalidDataException()):Task.Delay(PreflightMs,ct);
+        }
         public Task<Job> Detail(CancellationToken ct)
         {
             if(FailReads>0){FailReads--;throw new IOException("simulated temporary loss");}
@@ -44,7 +52,7 @@ internal static partial class Program
         }
         public Task Pause(CancellationToken ct)
         {
-            Sent++;
+            PausedAt=Environment.TickCount64;Sent++;
             return LostAck?Task.FromException(new IOException()):Task.CompletedTask;
         }
     }
@@ -272,6 +280,12 @@ internal static partial class Program
             catch(Exception ex){Console.WriteLine("Pairing stopped: "+ex.GetType().Name);return 1;}
         }
         if(args.Length>1 && args[0]=="--replay-clips"){ReplayClips(args[1..]).GetAwaiter().GetResult();return 0;}
+        if(args.Length>2 && args[0]=="--held-replay"){ReplayClips(args[2..],new Archive(Path.GetFullPath(args[1]))).GetAwaiter().GetResult();return 0;}
+        if(args is ["--interlocks",var fault,var normal]){Interlocks(File.ReadAllBytes(fault),File.ReadAllBytes(normal)).GetAwaiter().GetResult();Console.WriteLine($"PASS {checks} interlock checks");return 0;}
+        if(args is ["--audit17",var bad,var good]){Audit17(bad,good);return 0;}
+        if(args is ["--advisor",var sample,var healthy]){EarlyAuditPlayback(File.ReadAllBytes(healthy)).GetAwaiter().GetResult();AdvisorPlayback(File.ReadAllBytes(sample)).GetAwaiter().GetResult();Console.WriteLine($"PASS {checks} mock stream checks");return 0;}
+        if(args is ["--desk",var output,var fixture]){Desk(output,fixture);Console.WriteLine($"PASS {checks} UI checks");return 0;}
+        if(args is ["--v17"]){V17().GetAwaiter().GetResult();Console.WriteLine($"PASS {checks} checks");return 0;}
         if(args is ["--v16"]){V16().GetAwaiter().GetResult();return 0;}
         if(args is ["--codec"]){Codec();return 0;}
         if(args is ["--films"]){TestFilms().GetAwaiter().GetResult();return 0;}
@@ -280,7 +294,7 @@ internal static partial class Program
         if(args is ["--screens",var folder,var photo]){Screens(folder,photo);return 0;}
         Rules().GetAwaiter().GetResult();
         V12().GetAwaiter().GetResult();
-        V14();V16().GetAwaiter().GetResult();
+        V14();V16().GetAwaiter().GetResult();V17().GetAwaiter().GetResult();
         Codec();TestFilms().GetAwaiter().GetResult();
         Patterns();
         if(args.Length==2)Learning(File.ReadAllBytes(args[1]),File.ReadAllBytes(args[0]));

@@ -17,7 +17,7 @@ public partial class Preferences:Window
     readonly CancellationTokenSource stop=new();
 
     readonly Storage storage;
-    internal Preferences(Settings s,Mobile mobile,ImageSource? frame,int tab,Storage? device=null,bool cameraOnly=false)
+    internal Preferences(Settings s,Mobile mobile,ImageSource? frame,int tab,Storage? device=null,bool cameraOnly=false,Guid profile=default)
     {
         storage=device??Storage.Default;
         InitializeComponent();
@@ -41,9 +41,11 @@ public partial class Preferences:Window
         try
         {
             var all=storage.Records.List();
-            Usage.Text=$"사용 {all.Sum(storage.Records.Bytes)/1048576d:0.0} MB   /   {s.LimitMb} MB     ·     전체 {all.Count}건   ·   보호 {all.Count(i=>i.Label.Length>0)}건";
+            Usage.Text=$"사용 {all.Sum(storage.Records.Bytes)/1048576d:0.0} MB   /   {s.LimitMb} MB     ·     전체 {all.Count}건   ·   보호 {all.Count(i=>i.Protected)}건";
         }
         catch { Usage.Text="보관 폴더를 읽을 수 없습니다."; }
+        LearnStable.IsChecked=s.AutoLearn;
+        InitAdvisor(s.Terra,profile);
         Pages.SelectedIndex=tab;
     }
     void ResizePreview(object sender,SizeChangedEventArgs e)
@@ -59,7 +61,7 @@ public partial class Preferences:Window
         SelectionBox.Width=r.W*Surface.Width;SelectionBox.Height=r.H*Surface.Height;
         AreaNote.Text=$"가로 {r.W:P0}  ·  세로 {r.H:P0}     각 방향 15% 이상 선택하세요.";
     }
-    void ResetArea(object sender,RoutedEventArgs e){box=Region.Default;Draw(box);}
+    void ResetArea(object sender,RoutedEventArgs e){box=Region.Default;Draw(box);UpdateConsent();}
     Point Position(MouseEventArgs e)
     {
         var p=e.GetPosition(Surface);
@@ -77,6 +79,7 @@ public partial class Preferences:Window
         {
             var region=Dragged(p,Position(e));
             if(region.Valid)box=region;
+            UpdateConsent();
             Draw(box);Surface.ReleaseMouseCapture();start=null;
         }
     }
@@ -166,11 +169,15 @@ public partial class Preferences:Window
             Pattern=Pattern.IsChecked==true,Stabilize=Stabilize.IsChecked==true,AutoStart=Auto.IsChecked==true,Clips=Clips.IsChecked==true,Focus=FocusArea.IsChecked==true,KeepDays=days,LimitMb=limit};
         try
         {
+            var api=ReadAdvisor();
+            if(api is {Enabled:true} && Secret.Password.Length>0)TerraVault.Save(storage,api,Secret.Password.Trim());
+            changed=changed with {AutoLearn=LearnStable.IsChecked==true,Terra=api};
             storage.SaveSettings(changed);
             if(m!=Channels)storage.SaveMobile(m);
             Channels=m;Options=changed;
             DialogResult=true;
         }
+        catch(ArgumentException problem){Pages.SelectedIndex=4;Info.Text=problem.Message;}
         catch {Info.Text="설정 파일을 저장할 수 없습니다. 쓰기 권한을 확인하세요.";}
     }
 }
