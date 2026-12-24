@@ -11,6 +11,8 @@ namespace LayerWatch;
 internal sealed record Incident(string Id,DateTimeOffset Time,string Result,Reading? Scores,string Label="",Guid Profile=default,
     Guid Film=default,int FrameIndex=-1)
 {
+    public string SourceProcessing {get;init;}=Frame.Raw;
+    public string? AnalysisProcessing {get;init;}
     public static Incident Create(string result,Reading? scores,DateTimeOffset time) =>
         new("LW13_"+time.ToString("yyyyMMdd_HHmmss_fff")+"_"+Guid.NewGuid().ToString("N")[..8],time,result,scores);
     [System.Text.Json.Serialization.JsonIgnore]

@@ -26,6 +26,22 @@ Windows PC에서 3D 프린터 영상을 로컬 AI로 분석합니다. 한 대는
 
 Auto를 끄면 미리보기로 전환합니다. 수동 감시는 한 작업만 감시합니다. **불량 감지 시 자동 일시정지**는 별도로 설정하세요. 카메라만 연결하면 Auto를 사용할 수 없습니다.
 
+진행률이 100%가 돼도 기기가 계속 출력 중이면 완료 또는 취소를 보고할 때까지 분석과 설정된 촬영을 이어갑니다. 이 구간은 자동 일시정지를 켜 두어도 알림만 보냅니다.
+
+## v1.6.8 출력 위험 지수와 원점수
+
+큰 숫자는 모델 간 일치 정도와 시간에 따른 증거를 합친 **위험 지수**입니다. 통계적으로 보정된 불량 확률은 아닙니다. L과 S는 선택한 영역의 두 모델 원점수입니다. 같은 프린터의 서로 다른 정상 사진 두 장과 닮을수록 모델 간 일치 정도를 더 많이 반영합니다. 정상 근거가 부족하거나 불량 유형이 감지된 장면은 높은 원점수를 유지합니다. 한 모델만 높아도 같은 영역에서 연속 확인이 쌓이면 그 모델의 원점수까지 반영합니다. 노즐 아래 동반 이동은 먼저 알리고, 변형까지 확인되거나 베드 이탈이 확인되면 모델 점수가 낮아도 별도로 판정합니다.
+
+가림이 의심되는 동안에는 확대 영역과 주변 화면을 서로 대조합니다. 두 범위가 정상 사례와 유사하면 확대 화면만의 고점도 주변과 비교합니다. 가림으로 판정한 장면은 정상 자동 학습에서 제외합니다. 새 타임랩스에는 위험 지수와 판정 영역의 원점수를 함께 보관합니다. 구버전의 영상과 기록은 당시의 점수를 유지합니다.
+
+**감시 설정 → 실시간 영상과 AI 분석 밝기 보정**으로 헤드 이동에 따른 밝기 변화를 줄일 수 있습니다. 카메라의 노출 설정과 녹화 원본은 유지됩니다.
+
+보정을 켜면 실시간 화면과 과거 정상·불량 학습 사진 모두 전체 화면 밝기를 먼저 맞춘 뒤 분석 영역을 자릅니다. 유형 분류기도 같은 방식으로 학습한 계수를 사용합니다. 새 기록은 저장된 화소의 처리 상태와 분석에 사용한 보정 버전(`p90-v1`)을 따로 남깁니다. 설정을 바꾸면 원본에서 개인 특징을 다시 계산합니다. 이전 점수와 분류는 유지됩니다. 빛 반사나 처음 보는 형상에서 오탐이 생길 수 있으므로 새 환경에서는 알림 전용으로 먼저 확인하세요.
+
+복합 감시에서 한 모델만 높고 다른 모델이 25% 미만이면 해당 영역과 확대 영역이 모두 정상 사례와 유사할 때 단독 정지를 보류합니다. 이탈·뭉침이나 두 모델의 동시 감지는 계속 판정합니다. 정상과 비슷한 불량은 놓칠 수 있습니다.
+
+확대 화면은 정상과 일치하고 해당 영역은 부분적으로만 일치하거나, 같은 단독 고점이 지속되면서 정상 일치가 끊기면 최대 두 배의 연속 확인이 필요합니다. 부분 일치만으로 정상 학습을 하지 않습니다. 엉킴 증가는 새로 생긴 선이 유지되면서 추가로 늘어난 장면만 셉니다.
+
 ## v1.6 출력물 이탈과 노즐 뭉침
 
 **감시 설정 → 출력물 이탈과 노즐 뭉침 추적**을 켜면 AI 점수와 별도로 움직임을 판정합니다. 고정된 배경을 기준으로 출력물이 옮겨진 뒤 원래 자리가 비거나, 노즐 아래 변형되는 덩어리가 헤드와 함께 여러 번 방향을 바꾸면 재확인합니다. 두 번 연속 조건을 충족하면 자동 정지 모드에서는 일시정지를 요청합니다. 알림 전용과 카메라 전용은 프린터에 명령을 보내지 않습니다.
@@ -57,7 +73,7 @@ Auto를 끄면 미리보기로 전환합니다. 수동 감시는 한 작업만 �
 
 - LayerWatch 소스는 [AGPL-3.0-only](LICENSE)로 제공합니다.
 - PrintGuard detection model weights Copyright (C) 2026 Oliver Bravery. [PrintGuard v3.1.1](https://github.com/oliverbravery/PrintGuard/tree/v3.1.1/models)의 Light와 Standard 원본 모델에는 [AGPL-3.0-only 및 저작자 표시 조건](Notices/LICENSE.md)이 적용됩니다.
-- SKZ 공개 자료를 사용해 학습한 별도 분류 계수 `close.json`은 [CC BY-SA 4.0](Notices/LayerWatch-SKZ.txt)으로 제공합니다. 다른 구성 요소의 고지문은 [Notices](Notices)에 있습니다.
+- SKZ 공개 자료를 사용해 학습한 별도 분류 계수 `close.json`과 `close-p90-v1.json`은 [CC BY-SA 4.0](Notices/LayerWatch-SKZ.txt)으로 제공합니다. 다른 구성 요소의 고지문은 [Notices](Notices)에 있습니다.
 
 ---
 
@@ -86,6 +102,18 @@ LayerWatch monitors one or more 3D printers from a Windows PC. It analyzes camer
 Switch **Auto** on in the printer detail view to follow jobs started from Flash Studio, the mobile app or the printer itself. LayerWatch checks the connected printer for job status. It joins prints already in progress, suspends analysis during a pause and waits for the next job after completion or cancellation. Leave LayerWatch running in the system tray and keep the PC awake.
 
 Switching Auto off returns to preview. Manual monitoring covers one job. Automatic pause on failure is a separate setting. Standalone cameras cannot report print status, so Auto is unavailable for these connections.
+
+Some printers report 100% while still printing. LayerWatch continues analysis and any enabled recording until the printer reports completion or cancellation. During this interval, detections can raise alerts but cannot pause the printer.
+
+### Risk index and raw model scores in v1.6.8
+
+The risk index combines model agreement with consecutive observations and physical evidence. It is not a calibrated probability of failure. L and S show raw scores in the selected region. The correction depends on similarity to two distinct normal examples from the same printer. Unfamiliar scenes and suspected defect types retain the higher raw score. A sustained solo signal gains weight with each confirmation. Suspected occlusions are checked across wide and focused views and excluded from automatic learning. A close-up spike is also checked against its surroundings when both views resemble normal examples. Motion under the nozzle may prompt an advisory before deformation is confirmed. New time-lapses retain raw scores alongside the index. Older clips keep their original scores.
+
+Optional brightness correction stabilizes the preview and AI input while retaining the original camera settings and recordings. If one model scores high and the other stays below 25%, LayerWatch checks both the scoring region and the focus crop against known normal examples. Matching views can defer a solo pause. Consensus and physical detection remain active. A failure resembling a normal example may be missed.
+
+With correction enabled, live inference, labelled photos and training frames use the same full-frame meter before cropping. The auxiliary classifiers have separate weights for this mode. New records distinguish stored pixel processing from the analysis version (`p90-v1`). Changing modes rebuilds personal features from source images and preserves old scores and labels. Reflections and unfamiliar shapes can still cause false alarms. Try alert-only monitoring first.
+
+A partial match in the scoring region with a strong normal match in the focus crop can double the number of consecutive checks for that model. This review also applies when a normal match drops out during the same high-score streak. Partial matches do not qualify as normal training images. Strand growth requires fresh evidence on each check.
 
 ### Detachment and nozzle buildup in v1.6
 
@@ -118,4 +146,4 @@ The overview shows 2, 4, 6 or 9 tiles per page. Monitoring continues on other pa
 
 ### Credits and licenses
 
-LayerWatch source code is licensed under [AGPL-3.0-only](LICENSE). PrintGuard detection model weights Copyright (C) 2026 Oliver Bravery. The unmodified Light and Standard models from [PrintGuard v3.1.1](https://github.com/oliverbravery/PrintGuard/tree/v3.1.1/models) are distributed under [AGPL-3.0-only with attribution requirements](Notices/LICENSE.md). The separate `close.json` classifiers trained on public SKZ data are distributed under [CC BY-SA 4.0](Notices/LayerWatch-SKZ.txt). See [Notices](Notices) for additional licenses.
+LayerWatch source code is licensed under [AGPL-3.0-only](LICENSE). PrintGuard detection model weights Copyright (C) 2026 Oliver Bravery. The unmodified Light and Standard models from [PrintGuard v3.1.1](https://github.com/oliverbravery/PrintGuard/tree/v3.1.1/models) are distributed under [AGPL-3.0-only with attribution requirements](Notices/LICENSE.md). The separate `close.json` and `close-p90-v1.json` classifiers trained on public SKZ data are distributed under [CC BY-SA 4.0](Notices/LayerWatch-SKZ.txt). See [Notices](Notices) for additional licenses.

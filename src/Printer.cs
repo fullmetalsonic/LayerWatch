@@ -82,7 +82,9 @@ internal sealed record Job(string Status, string File, double Progress, int Laye
     public bool CameraOnly=>Status=="camera";
     public bool Analyzable=>Running || CameraOnly;
     public bool Starting => Status == "printing" && File.Length > 0 && Progress==0 && Seconds>0;
-    public bool Running => Status == "printing" && File.Length > 0 && Progress is > 0 and < 1 && Seconds > 0;
+    // Some firmware reports 100% minutes before it reports completion.
+    public bool Running => Status == "printing" && File.Length > 0 && Progress is > 0 and <= 1 && Seconds > 0;
+    public bool PauseAllowed => Running && Progress < 1 && CanPause;
     public bool Paused => Status is "pause" or "paused";
     public bool Ended => Status is "ready" or "completed" or "cancel";
     public bool Continues(Job prior) => File == prior.File && Seconds >= prior.Seconds && Progress + .0001 >= prior.Progress;

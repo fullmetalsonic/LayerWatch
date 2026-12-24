@@ -80,7 +80,7 @@ public partial class Films:Window
         catch{samples=[];Info.Text="학습 자료를 읽을 수 없습니다.";}
         AllNormal.IsEnabled=samples.Any(s=>s.Label=="");
         Summary.Text=film==null?$"MP4 · H.264    /    {settings.Fps} fps    /    {settings.Days}일 · {settings.LimitGB} GB":
-            $"감지 {film.Frames.Count(m=>m.Event!="")}건   ·   최고 AI {film.Frames.Max(m=>m.Score):P0}   ·   학습 후보 {samples.Length}장 중 {samples.Count(s=>s.Label!="")}장 분류   ·   {film.Fps} fps";
+            $"정지 후보 {film.Frames.Count(m=>m.Event.StartsWith("불량 감지"))}건   ·   최고 {(film.Frames.Any(m=>m.View!=null)?"위험 지수":"AI 원점수")} {film.Frames.Max(m=>m.Score):P0}   ·   학습 후보 {samples.Length}장 중 {samples.Count(s=>s.Label!="")}장 분류   ·   {film.Fps} fps";
         Populate();
     }
     void ChangeFilter(object sender,SelectionChangedEventArgs e)=>Populate();
@@ -122,7 +122,9 @@ public partial class Films:Window
         if(film==null){Range.Text="장면 분류";PositionText.Text="";return;}
         var m=film.Frames[Index];
         var sample=samples.FirstOrDefault(s=>s.FrameIndex==Index);
-        PositionText.Text=$"{m.Clock}    ·    {Index+1:N0} / {film.Frames.Length:N0}장    ·    {(m.Layer>0?m.Layer+"층":"레이어 —")}    ·    AI {m.Score:P0}   {m.Event}";
+        string raw=(m.Light.HasValue?$"   L {m.Light:P0}":"")+(m.Standard.HasValue?$"   S {m.Standard:P0}":"");
+        PositionText.Text=$"{m.Clock}  ·  {Index+1:N0} / {film.Frames.Length:N0}장  ·  {(m.Layer>0?m.Layer+"층":"레이어 —")}  ·  {(m.View.HasValue?"위험":"AI")} {m.Score:P0}{raw}   {m.Event}";
+        PositionText.ToolTip=PositionText.Text+"  "+m.Signal;
         if(start==null)Labels.SelectedIndex=sample==null?0:Array.IndexOf(Archive.Tags,sample.Label);
         Range.Text=start==null?"현재 장면  ·  "+(sample?.Label is {Length:>0} label?label:"미분류"):
             end==null?$"시작 {film.Frames[start.Value].Clock}  ·  끝점을 지정하세요":

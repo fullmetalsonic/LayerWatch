@@ -17,7 +17,8 @@ internal sealed class NozzleWatch
     byte[]? previous;
     long last;
     internal Tip? Current {get;private set;}
-    public void Reset(){history.Clear();previous=null;Current=null;last=0;}
+    internal bool FollowsHead {get;private set;}
+    public void Reset(){history.Clear();previous=null;Current=null;last=0;FollowsHead=false;}
 
     static Tip? Locate(byte[] a,Region area)
     {
@@ -84,6 +85,7 @@ internal sealed class NozzleWatch
 
     internal Physical Track(byte[] gray,Region area,long at)
     {
+        FollowsHead=false;
         if(at<=last || at-last>5500)Reset();
         last=at;
         var old=previous;previous=gray;
@@ -117,8 +119,11 @@ internal sealed class NozzleWatch
         }
         // A rigid nozzle keeps the same position and width relative to its
         // housing. Demand repeated reversals AND deformation below it.
-        if(shifts<4 || turns<2 || travel<36 || at-latestMove>4500 || (maxWidth-minWidth<4 && maxOffset-minOffset<5))
-            return Physical.Tracking;
+        if(shifts<4 || turns<2 || travel<36 || at-latestMove>4500)return Physical.Tracking;
+        // Co-motion alone can still be a rigid nozzle or its shadow. Expose
+        // it for inspection without arming the deformation/pause route.
+        FollowsHead=maxWidth-minWidth>=2 || maxOffset-minOffset>=3;
+        if(maxWidth-minWidth<4 && maxOffset-minOffset<5)return Physical.Tracking;
         return t.Depth>=6?Physical.Blob:Physical.Carried;
     }
     static bool Stable(byte[] a,byte[] b,Tip t)

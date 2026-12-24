@@ -12,7 +12,7 @@
     <SatelliteResourceLanguages>ko;en</SatelliteResourceLanguages>
     <DebugType Condition="'$(Configuration)'=='Release'">none</DebugType>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
-    <Version>1.6.0</Version>
+    <Version>1.6.8</Version>
     <Description>3D 프린터 로컬 AI 출력 감시</Description>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
   </PropertyGroup>

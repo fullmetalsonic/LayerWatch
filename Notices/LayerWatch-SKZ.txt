@@ -1,4 +1,4 @@
-LayerWatch 1.3.0 — supplementary print-type classifiers
+LayerWatch 1.6.7 — supplementary print-type classifiers
 
 Data attribution
 Das Kunststoff-Zentrum (SKZ), Errors_Additive_Manufacturing_Plattform_Cam.
@@ -12,7 +12,9 @@ Selected single-defect or object-without-defect-annotation frames from the sourc
 YOLO annotations. Grouped the split by profile or source series, removed byte duplicates,
 took two crops around the largest box of interest and extracted normalized embeddings using
 the unmodified PrintGuard Light and Standard networks. Fitted balanced ridge classifiers.
-The resulting separate Models/light/close.json and Models/standard/close.json files are
+The p90-v1 variants additionally meter each original frame before cropping and use
+the runtime feature extractor. The separate close.json and close-p90-v1.json files
+under Models/light and Models/standard are
 provided under CC BY-SA 4.0. Original SKZ frames and label files are not bundled.
 No endorsement by SKZ or the PrintGuard author is implied.
 

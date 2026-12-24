@@ -32,6 +32,7 @@ public partial class Preferences:Window
             AutoHint.Text="상세 화면의 Auto를 켜면 출력에 맞춰 감시를 시작하고 완료·취소 시 대기합니다. 저장한 기기는 다음 실행에도 적용됩니다.";
         }
         Auto.IsChecked=s.AutoStart;Early.IsChecked=s.Early;Motion.IsChecked=s.Motion;Pattern.IsChecked=s.Pattern;FocusArea.IsChecked=s.Focus;
+        Stabilize.IsChecked=s.Stabilize;
         Clips.IsChecked=s.Clips;Days.Text=s.KeepDays.ToString();Limit.Text=s.LimitMb.ToString();
         box=s.Box;Camera.Source=frame;
         aspect=frame!=null?frame.Width/frame.Height:4d/3;
@@ -162,7 +163,7 @@ public partial class Preferences:Window
             catch{Pages.SelectedIndex=3;Info.Text="쓸 수 있는 로컬 또는 외장 드라이브 폴더를 선택하세요.";return;}
         }
         var changed=Options with {Timelapse=film==Options.Film?Options.Timelapse:film,Early=Early.IsChecked==true,Motion=Motion.IsChecked==true,Area=box==Region.Default?null:box,
-            Pattern=Pattern.IsChecked==true,AutoStart=Auto.IsChecked==true,Clips=Clips.IsChecked==true,Focus=FocusArea.IsChecked==true,KeepDays=days,LimitMb=limit};
+            Pattern=Pattern.IsChecked==true,Stabilize=Stabilize.IsChecked==true,AutoStart=Auto.IsChecked==true,Clips=Clips.IsChecked==true,Focus=FocusArea.IsChecked==true,KeepDays=days,LimitMb=limit};
         try
         {
             storage.SaveSettings(changed);

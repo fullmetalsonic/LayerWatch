@@ -40,7 +40,7 @@
       <Slider Name="Seek" TickFrequency="1" ValueChanged="Scrub" AutomationProperties.Name="타임랩스 프레임"/>
       <DockPanel Margin="0,3,0,12">
        <Button Name="Play" Content="재생" DockPanel.Dock="Left" Height="32" Click="Toggle"/>
-       <TextBlock Name="PositionText" FontWeight="SemiBold" Margin="10,0,0,0" TextTrimming="CharacterEllipsis"/>
+       <TextBlock Name="PositionText" FontWeight="SemiBold" Margin="10,0,0,0" TextWrapping="Wrap"/>
       </DockPanel>
       <Border Background="#F1F5FB" CornerRadius="9" Padding="12">
        <StackPanel>

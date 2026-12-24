@@ -61,7 +61,7 @@ internal static partial class Program
     {
         var rec=new Recorder();
         var g=new Guard(rec,new Settings(Dual:false));
-        foreach(var bad in new[]{print with{Status="heating"},print with{Status="ready"},paused,print with{Progress=0, Layer=20},print with{File=""},print with{Progress=1}, print with{Seconds=0}})
+        foreach(var bad in new[]{print with{Status="heating"},print with{Status="ready"},paused,print with{Progress=0, Layer=20},print with{File=""},print with{Progress=1,Status="completed"},print with{Progress=1.01},print with{Seconds=0}})
             for(int i=1;i<5;i++) Check(!g.Sample(bad,[Single(1f)],i*1000)&&g.Count==0,"non-printing state");
         Check(!g.Sample(print,[Single(.75f)],1000)&&!g.Sample(print,[Single(.75f)],1000)&&g.Count==1,"inclusive, no duplicate");
         Check(!g.Sample(print,[Single(.74f)],3000)&&g.Count==0,"reset on low");
@@ -84,7 +84,17 @@ internal static partial class Program
         Check(await Act(g)==Outcome.Unconfirmed&&rec.Sent==1,"200 alone insufficient");
         g.Gap();
         for(int i=0;i<7;i++)Check(!g.Sample(print,[Single(.99f)],10000+i*2000)&&rec.Sent==1,"no resend after reconnect");
-        foreach(var next in new[]{paused,print with{File="other"},print with{Progress=.01},print with{Seconds=10},print with{Status="cancel"}})
+        var finishing=print with {Progress=1,Layer=183,Total=197,Seconds=11695};
+        var last=finishing with {Layer=191,Seconds=11842};
+        var done=last with {Status="completed",Layer=192,Seconds=11850};
+        rec=new(){Current=last,RejectIdentity=true};
+        g=new Guard(rec,new Settings(AutoPause:true,Dual:false));
+        Check(finishing is {Running:true,PauseAllowed:false,Ended:false,Label:"출력 중"} &&
+            !g.Sample(finishing,[Single(.95f)],1000) && !g.Sample(finishing,[Single(.96f)],3000) &&
+            g.Sample(last,[Single(.97f)],5000) && g.Count==3,"continue detection through early 100 percent");
+        Check(await g.Respond(last,()=>true,default)==Outcome.Alert && rec.Sent==0,"100 percent alert only, no preflight or pause");
+        Check(done.Ended && !done.Analyzable && !g.Sample(done,[Single(1)],7000) && g.Count==0,"completion before target layer ends detection");
+        foreach(var next in new[]{paused,print with{File="other"},print with{Progress=.01},print with{Seconds=10},print with{Status="cancel"},finishing,done})
         {
             rec=new(){Current=next};
             Check(await Act(Trigger(rec))==Outcome.Changed && rec.Sent==0,"preflight changed");
@@ -253,6 +263,8 @@ internal static partial class Program
     static int Main(string[] args)
     {
         if(args is ["--audit-heads",var directory]){AuditHeads(directory);return 0;}
+        if(args is ["--audit-heads-raw",var raw]){AuditHeads(raw,false);return 0;}
+        if(args is ["--extract-heads",var training]){ExtractHeads(training);return 0;}
         if(args is ["--normal-pair",var first,var second]){NormalPair([first,second]);return 0;}
         if(args is ["--pair",var path])
         {

@@ -28,8 +28,8 @@ internal static partial class Program
         Check(!new Settings().Film.Enabled,"default monitoring does not start recording without consent");
         var t=new TimeLapse(home.Records,id,opt,messages.Enqueue);
         t.Sample(print,ShotAt(5000),.03f);
-        t.Sample(print,ShotAt(6000),.10f);
-        t.Sample(print,ShotAt(15000),.20f);
+        t.Sample(print,ShotAt(6000),.10f,reading:Pair(.97f,.03f,2));
+        t.Sample(print,ShotAt(15000),.20f,reading:Pair(.96f,.04f,2));
         t.Sample(print,ShotAt(16000),.93f,"불량 감지");
         t.Observe(paused);
         t.Sample(paused,ShotAt(27000),.02f);
@@ -38,6 +38,8 @@ internal static partial class Program
         await t.Complete();
         Console.WriteLine(string.Join(" / ",messages));
         var movie=library.List().Single();
+        Check(movie.Frames[0].View==null && movie.Frames[1] is {Light:.96f,Standard:.04f,Score:.20f,View:2},
+            "movie keeps risk and individual network outputs independently");
         Check(movie.Frames.Select(m=>m.Ms).SequenceEqual(new long[]{0,10000,11000,30000}) && movie.Frames[2].Event=="불량 감지","timed capture, pause gap, extra marker");
         Check(library.Pending().Length==0 && File.Exists(movie.Video(library.Folder)),"verified output replaces source only on success");
         var candidates=library.Samples(movie);
@@ -46,6 +48,43 @@ internal static partial class Program
         Check(library.Samples(movie)[0].Label=="스파게티","preserve existing label");
         Check(library.Classify(movie,0,0,Archive.Normal,false)==1 && library.Samples(movie).Length==3,"still extraction beyond candidates");
         Check(home.Records.Training.Export(Path.Combine(home.Home,"labels.zip"))==3,"export reviewed samples only");
+        var liveStore=TestArchive();
+        var liveOptions=opt with {Key=Guid.NewGuid()};
+        var session=new TimeLapse(liveStore,id,liveOptions,messages.Enqueue);
+        var originalShot=ShotAt(1000);
+        session.Sample(print,originalShot with {Adjusted=Frame.Prepare(originalShot.Image,true)},.93f,learn:true);
+        session.Sample(print,ShotAt(15000,18),.91f,learn:true);
+        session.Sample(print,ShotAt(62000),.91f,learn:true);
+        session.Sample(print with {File="second"},ShotAt(72000,25),.91f,learn:true);
+        await session.Complete();
+        var personal=liveStore.Training.List().Where(s=>s.Label!="").ToArray();
+        Check(personal.Length==1 && personal[0].Label==Archive.Normal && personal[0].FrameIndex==0,
+            "one reviewed run only, spaced and deduplicated");
+        Check(personal[0].SourceProcessing==Frame.Raw && personal[0].AnalysisProcessing==Frame.Correction &&
+            File.ReadAllBytes(liveStore.Training.PathOf(personal[0],".jpg")).SequenceEqual(originalShot.Jpeg),
+            "save untouched learning JPEG separately from its analysis version");
+        var firstPoint=new FilmLibrary(liveStore,liveOptions).List().Single(f=>f.Id==personal[0].Film).Frames[0];
+        Check(firstPoint.SourceProcessing==Frame.Raw && firstPoint.AnalysisProcessing==Frame.Correction,
+            "journal and time-lapse retain both preprocessing versions");
+        Check(new FilmLibrary(liveStore,liveOptions).List().Any(f=>f.Id==personal[0].Film && f.Frames.Length==3),"training tied to correct movie");
+        var tailOptions=opt with {Key=Guid.NewGuid()};
+        var tailFilm=new TimeLapse(liveStore,id,tailOptions,messages.Enqueue);
+        var finishing=print with {Progress=1,Layer=183,Total=197,Seconds=11695};
+        tailFilm.Sample(finishing with {Progress=.99,Layer=181,Seconds=11693},ShotAt(1000),.13f);
+        tailFilm.Observe(finishing with {Status="pause"});
+        Check(tailFilm.Status=="촬영 일시정지","paused film indicator");
+        tailFilm.Observe(finishing);
+        Check(tailFilm.Status!="촬영 일시정지","resume clears pause before the next scheduled frame");
+        tailFilm.Sample(finishing,ShotAt(13000),.17f);
+        tailFilm.Sample(finishing with {Layer=191,Seconds=11842},ShotAt(150000),.18f);
+        var done=finishing with {Status="completed",Layer=192,Seconds=11850};
+        tailFilm.Observe(done);
+        tailFilm.Sample(done,ShotAt(162000),.9f);
+        await tailFilm.Complete();
+        var ending=new FilmLibrary(liveStore,tailOptions).List().Single().Frames;
+        Check(ending.Select(f=>f.Layer).SequenceEqual(new[]{181,183,191}) && ending[^1].Score==.18f,
+            "100 percent still printing remains in the same film until explicit completion");
+        Check(TimeLapse.SampleAllowance(1,1)==2,"late monitoring start has finite learning budget");
         using(var model=new Vision(false))
         {
             var types=new DefectTypes(false);

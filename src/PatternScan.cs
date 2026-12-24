@@ -16,7 +16,7 @@ internal sealed class PatternScan
         public int Power=>X*X+Y*Y;
         public int Dot(Edge other)=>X*other.X+Y*other.Y;
     }
-    readonly record struct Cell(int X,int Y,int Dx,int Dy,int Stable,bool Added,int Growth,bool Changed);
+    readonly record struct Cell(int X,int Y,int Dx,int Dy,int Stable,bool Added,bool Growth,bool Changed);
     readonly List<Cell> cells=[];
     Edge[]? previous;
     bool[]? newEdges;
@@ -105,7 +105,9 @@ internal sealed class PatternScan
         int stable=dx==0?0:match?old.Stable+1:1;
         // New strokes must accumulate, not just replace old edges when the head passes.
         bool growing=added>=32 && added>lost*1.25+12 && Varied(ax,ay,axy) && (dx==0 || changed);
-        int growth=growing && old.Added && retained>=.58*priorAdded?3:Math.Max(0,old.Growth-1);
+        // Hybrid counts consecutive observations. Only newly retained edges
+        // may contribute a vote, never a replay of an earlier observation.
+        bool growth=growing && old.Added && retained>=.58*priorAdded;
         return new(left+W/2,top+H/2,dx,dy,stable,growing,growth,changed || growing);
     }
 
@@ -156,7 +158,7 @@ internal sealed class PatternScan
         foreach(var cell in cells)
         {
             if(Math.Abs(cell.X-cx)>side*.4375 || Math.Abs(cell.Y-cy)>side*.4375)continue;
-            if(cell.Growth>0)return Texture.Growing;
+            if(cell.Growth)return Texture.Growing;
             if(cell.Changed && cell.X>=focus.X*width && cell.X<=(focus.X+focus.W)*width &&
                 cell.Y>=focus.Y*height && cell.Y<=(focus.Y+focus.H)*height)changes++;
             if(cell.Stable>=3 && cell.X>=focus.X*width && cell.X<=(focus.X+focus.W)*width &&

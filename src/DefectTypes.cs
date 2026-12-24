@@ -8,25 +8,31 @@ using System.Windows.Media.Imaging;
 
 namespace LayerWatch;
 
-// The classification head and user examples can describe an image, never veto or authorize a pause.
+// Personal examples can qualify a disputed solo score, never initiate a pause.
 internal sealed class DefectTypes
 {
-    sealed record Head(float[][] centres,float[][] weights,float cutoff);
+    sealed record Head(float[][] centres,float[][] weights,float cutoff,string pipeline=Frame.Raw);
     readonly Head head;
-    readonly Dictionary<string,(string Label,float[] Vector,string Digest)> examples=new();
+    readonly Dictionary<string,(string Label,float[] Vector,string Digest,float[][] Tiles)> examples=new();
     Queue<(Archive Store,Incident Item)> pending=new();
     int trainingRevision=-1;
     int revision=-1;
+    (Guid Profile,Region Area,bool? Wide,bool Stabilize,bool Standard)? inputs;
     internal int Count=>examples.Count;
-    public DefectTypes(bool standard)
+    public DefectTypes(bool standard,bool stabilize=false)
     {
-        string path=Path.Combine(AppContext.BaseDirectory,"Models",standard?"standard":"light","close.json");
+        string file=stabilize?$"close-{Frame.Correction}.json":"close.json";
+        string path=Path.Combine(AppContext.BaseDirectory,"Models",standard?"standard":"light",file);
         byte[] data=File.ReadAllBytes(path);
-        if(Convert.ToHexString(SHA256.HashData(data))!=(standard?
-            "23839A391E6AE4A379764EF036304CD13DAA0CE39A839755E3A54CA9A5B60768":
-            "97D944A1C9EDCF5C539D9A7DEE0110281777D259356CD4D90156976A4BBAF4EE"))
+        string expected=(standard,stabilize) switch {
+            (true,true)=>"774D700988C5BD6EFE06029A538E441297BF7CE2F29D512ADC02FF1EF1776F69",
+            (false,true)=>"47406D55664BC2A13D9C120086490BA1A6472F0C625B929D72949E8B68A0C900",
+            (true,false)=>"23839A391E6AE4A379764EF036304CD13DAA0CE39A839755E3A54CA9A5B60768",
+            _=>"97D944A1C9EDCF5C539D9A7DEE0110281777D259356CD4D90156976A4BBAF4EE"};
+        if(Convert.ToHexString(SHA256.HashData(data))!=expected)
             throw new InvalidDataException("유형 분류기 무결성 검사 실패 · 원본 Models 폴더를 확인하세요.");
         head=JsonSerializer.Deserialize<Head>(data)!;
+        if(head.pipeline!=(stabilize?Frame.Correction:Frame.Raw))throw new InvalidDataException("유형 분류기와 밝기 보정 버전이 다릅니다.");
     }
     static float Dot(float[] x,float[] y)
     {
@@ -70,15 +76,23 @@ internal sealed class DefectTypes
 
     // Incremental, supervised nearest-neighbour learning. Images never leave
     // the archive and changing a label invalidates the corresponding votes.
-    internal void Learn(Archive archive,Guid profile,Region box,Vision vision)
+    internal void Learn(Archive archive,Guid profile,Region box,Vision vision,bool? wide=null,bool stabilize=false)
     {
         if(profile==Guid.Empty)return;
+        var current=(profile,box,wide,stabilize,vision.Standard);
+        if(inputs!=current)
+        {
+            inputs=current;
+            examples.Clear();
+            revision=-1;
+        }
         if(revision!=archive.Revision || trainingRevision!=archive.Training.Revision)
         {
             revision=archive.Revision;
             trainingRevision=archive.Training.Revision;
             var labels=new[]{archive,archive.Training}.SelectMany(a=>a.List().Select(i=>(Store:a,Item:i)))
-                .Where(r=>r.Item.Profile==profile && r.Item.Label!="")
+                .Where(r=>r.Item.Profile==profile && r.Item.Label!="" &&
+                    (r.Item.SourceProcessing==Frame.Raw || stabilize && r.Item.SourceProcessing==Frame.Correction))
                 .GroupBy(r=>r.Item.Label).SelectMany(g=>Balanced(g).Select((row,i)=>(row,i)))
                 .OrderBy(e=>e.i).Select(e=>e.row).ToArray();
             foreach(var key in examples.Keys.ToArray())
@@ -91,26 +105,51 @@ internal sealed class DefectTypes
         if(new FileInfo(path).Length>2_000_000)return;
         var bytes=File.ReadAllBytes(path);
         string digest=Convert.ToHexString(SHA256.HashData(bytes));
-        var image=Frame.Decode(bytes);
-        vision.Scores(Inspector.Crop(image,box),false,x=>examples[item.Id]=(item.Label,Unit(x),digest));
+        var image=Frame.Prepare(Frame.Decode(bytes),stabilize,item.SourceProcessing);
+        var tiles=new List<float[]>();
+        if(wide.HasValue)vision.Scores(image,wide.Value,x=>tiles.Add(Unit(x)));
+        vision.Scores(Inspector.Crop(image,box),false,x=>examples[item.Id]=(item.Label,Unit(x),digest,tiles.ToArray()));
     }
 
-    internal string? Local(float[] x,bool underHead=false)
+    internal string? Local(float[] x,bool underHead=false,int tile=-1,int tileCount=0)
+        =>Local(x,underHead,tile,tileCount,out _,out _);
+
+    // Only the two closest independent normal examples qualify. Fade the
+    // score correction to zero at twice the strong-match cosine distance.
+    internal static float NormalWeight(float second,float cutoff)=>
+        Math.Clamp(2-(1-second)/(1-cutoff),0,1);
+
+    internal string? Local(float[] x,bool underHead,int tile,int tileCount,out bool nearNormal,out float weight)
     {
+        nearNormal=false;weight=0;
         // A photo can exist in both the incident and the film archive.
         // Count identical files once and discard conflicting votes.
         var unique=examples.Values.GroupBy(r=>r.Digest)
-            .Where(g=>g.All(v=>v.Label==g.First().Label)).Select(g=>g.First()).ToArray();
+            .Where(g=>g.All(v=>v.Label==g.First().Label)).Select(g=>g.First())
+            .Where(v=>tile<0 || v.Tiles.Length==tileCount).ToArray();
         string Group(string tag)=>Archive.IsNormal(tag)?Archive.Normal:
             underHead && tag is ("출력물 이탈" or "필라멘트 뭉침")?"이탈·뭉침":tag;
         var scores=unique.GroupBy(r=>Group(r.Label))
-            .Select(g=>new {Tag=g.Key,Values=g.Select(v=>Dot(v.Vector,x)).OrderDescending().Take(2).ToArray()})
+            .Select(g=>new {Tag=g.Key,Values=g.Select(v=>Dot(tile<0?v.Vector:v.Tiles[tile],x)).OrderDescending().Take(2).ToArray()})
             .OrderByDescending(p=>p.Values.Average()).ToArray();
         if(!scores.Any(s=>s.Tag==Archive.Normal && s.Values.Length>=2))return null;
-        if(scores.Length==1)return scores[0].Values[1]>=.965f?"내 정상 사례 유사":null;
+        if(scores.Length==1)
+        {
+            weight=NormalWeight(scores[0].Values[1],.965f);
+            return scores[0].Values[1]>=.965f?"내 정상 사례 유사":null;
+        }
         var top=scores[0];
-        if(top.Values.Length!=2 || top.Values[1]<.94f)return null;
+        if(top.Values.Length!=2)return null;
         float gap=top.Values.Average()-scores[1].Values.Average();
+        if(top.Tag==Archive.Normal && gap>=.015f)weight=NormalWeight(top.Values[1],.94f);
+        if(top.Values[1]<.94f)
+        {
+            // A partially obscured tile can lose its second strong match.
+            // This weaker vote buys time only. It cannot label a training image.
+            nearNormal=tile>=0 && top.Tag==Archive.Normal && top.Values[0]>=.94f &&
+                top.Values[1]>=.92f && gap>=.04f;
+            return null;
+        }
         // Under a visible nozzle, two physically related diagnoses often
         // split the vote. Use a relative distance margin for the joint hint.
         if(gap<.015f && !(top.Tag=="이탈·뭉침" && gap>=.002f &&
@@ -119,9 +158,12 @@ internal sealed class DefectTypes
     }
 
     public string? Classify(float[] embedding,bool early,bool underHead=false)
+        =>Classify(embedding,early,underHead,out _);
+
+    internal string? Classify(float[] embedding,bool early,bool underHead,out float weight)
     {
         var x=Unit(embedding);
-        var label=Local(x,underHead);
+        var label=Local(x,underHead,-1,0,out _,out weight);
         if(label?.StartsWith("내 사례")==true)return label;
         if(head.centres.Max(c=>Dot(x,c))<head.cutoff)return label;
         var scores=head.weights.Select((w,i)=>(index:i,score:Dot(x,w)+w[^1])).OrderByDescending(k=>k.score).ToArray();

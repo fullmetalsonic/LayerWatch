@@ -9,6 +9,47 @@ namespace LayerWatch;
 
 internal sealed record Frame(byte[] Jpeg, BitmapSource Image, long At)
 {
+    public BitmapSource? Adjusted {get;init;}
+    public BitmapSource Preview=>Adjusted??Image;
+    public const string Raw="raw", Correction="p90-v1";
+    public string AnalysisProcessing=>Adjusted==null?Raw:Correction;
+
+    // Meter the full frame before any crop. Stored pixels and the pipeline
+    // used to score them are independent: even a corrected preview saves raw JPEG.
+    internal static BitmapSource Prepare(BitmapSource image,bool stabilize,string source=Raw,BitmapSource? adjusted=null)
+    {
+        if(source==(stabilize?Correction:Raw))return image;
+        if(source!=Raw)throw new InvalidDataException("보정 이력이 다른 이미지입니다. 원본을 확인하세요.");
+        return adjusted??Stabilize(image);
+    }
+
+    // Meter a grid across the image. The brightest 10% often contains glare.
+    // Limit gain and roll off highlights rather than clipping bright channels.
+    internal static BitmapSource Stabilize(BitmapSource image)
+    {
+        int w=image.PixelWidth,h=image.PixelHeight;
+        var data=new byte[w*h*3];
+        image.CopyPixels(data,3*w,0);
+        Span<int> histogram=stackalloc int[256];
+        histogram.Clear();
+        for(int y=0;y<60;y++)
+        for(int x=0;x<80;x++)
+        {
+            int p=(((2*y+1)*h/120)*w+(2*x+1)*w/160)*3;
+            histogram[(29*data[p]+150*data[p+1]+77*data[p+2])>>8]++;
+        }
+        int level=0,left=80*60*9/10;
+        while((left-=histogram[level])>0)level++;
+        if(level<48 || Math.Abs(level-174)<=2)return image;
+        double gain=Math.Clamp(174d/level,.72,1.20);
+        Span<byte> map=stackalloc byte[256];
+        for(int i=0;i<256;i++)
+            map[i]=(byte)Math.Round(gain>1 && i>160 ? 255-(255-i)*(255-160*gain)/95 : i*gain);
+        for(int i=0;i<data.Length;i++)data[i]=map[data[i]];
+        var adjusted=BitmapSource.Create(w,h,96,96,PixelFormats.Bgr24,null,data,w*3);
+        adjusted.Freeze();
+        return adjusted;
+    }
     public static BitmapSource Decode(byte[] bytes)
     {
         using var stream=new MemoryStream(bytes,false);

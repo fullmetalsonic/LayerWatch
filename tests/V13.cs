@@ -62,6 +62,7 @@ internal static partial class Program
             Check(Read(Surface(pitch,10))!=Texture.Repeating,"growth cancels repeat on first change");
             state=Read(Surface(pitch,22));
             Check(state==Texture.Growing,$"strands over gyroid {pitch}: {state}");
+            Check(Read(Surface(pitch,22))!=Texture.Growing,"unchanged strands cannot vote for fresh growth");
         }
         scan.Reset();
         for(int i=0;i<4;i++)Check(Read(Surface(12,rails:true))!=Texture.Repeating,"parallel rails rejected");
@@ -142,27 +143,67 @@ internal static partial class Program
         static HttpResponseMessage Json(string body)=>new(HttpStatusCode.OK){Content=new StringContent(body)};
     }
 
-    static void AuditHeads(string directory)
+    static BitmapSource TrainingFrame(string directory,JsonElement row)
+    {
+        string hash=row.GetProperty("sha").GetString()!;
+        Check(hash.Length==64 && hash.All(Uri.IsHexDigit),"photo id");
+        byte[] bytes=File.ReadAllBytes(Path.Combine(directory,"frames",hash+".png"));
+        Check(Convert.ToHexString(SHA256.HashData(bytes)).Equals(hash,StringComparison.OrdinalIgnoreCase),"verified source photo");
+        using var stream=new MemoryStream(bytes);
+        var frame=new PngBitmapDecoder(stream,BitmapCreateOptions.IgnoreColorProfile,BitmapCacheOption.OnLoad).Frames[0];
+        // The pinned SKZ manifest contains original, digest-verified PNGs.
+        if(row.TryGetProperty("sourceProcessing",out var source) && source.GetString()!=Frame.Raw)
+            throw new InvalidDataException("학습용 원본을 확인하세요.");
+        return new FormatConvertedBitmap(frame,PixelFormats.Bgr24,null,0);
+    }
+    static BitmapSource TrainingCrop(BitmapSource rgb,JsonElement row,double scale)
+    {
+        var b=row.GetProperty("boxes").EnumerateArray().Select(z=>z.EnumerateArray().Select(k=>k.GetDouble()).ToArray()).MaxBy(z=>z[2]*z[3])!;
+        int w=rgb.PixelWidth,h=rgb.PixelHeight;
+        int side=Math.Min(Math.Min(w,h),(int)Math.Max(w*.15,scale*Math.Max(b[2]*w,b[3]*h)));
+        int x=Math.Clamp((int)Math.Round(b[0]*w-side*.5),0,w-side),y=Math.Clamp((int)Math.Round(b[1]*h-side*.5),0,h-side);
+        return new CroppedBitmap(rgb,new System.Windows.Int32Rect(x,y,side,side));
+    }
+    static void ExtractHeads(string directory)
+    {
+        var manifest=File.ReadAllBytes(Path.Combine(directory,"frames.json"));
+        using var data=JsonDocument.Parse(manifest);
+        var rows=data.RootElement.EnumerateArray().GroupBy(r=>r.GetProperty("sha").GetString()).ToArray();
+        Check(rows.Length==370 && rows.All(g=>g.Select(r=>r.GetProperty("test").GetBoolean()).Distinct().Count()==1),"separate pictures");
+        using var light=new Vision(false);
+        using var standard=new Vision(true);
+        var path=Path.Combine(directory,"features-"+Frame.Correction);
+        using(var output=new BinaryWriter(File.Create(path+".bin")))
+        {
+            void Save(float[] values){foreach(float v in values)output.Write(v);}
+            foreach(var group in rows)
+            {
+                var row=group.Last();
+                var rgb=Frame.Prepare(TrainingFrame(directory,row),true);
+                foreach(double scale in new[]{1.45,2.1})
+                {
+                    var patch=TrainingCrop(rgb,row,scale);
+                    light.Scores(patch,false,Save);
+                    standard.Scores(patch,false,Save);
+                }
+            }
+        }
+        File.WriteAllBytes(path+".json",JsonSerializer.SerializeToUtf8Bytes(new {
+            pipeline=Frame.Correction,manifest=Convert.ToHexString(SHA256.HashData(manifest)),
+            features=Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path+".bin")))}));
+        Console.WriteLine($"{Frame.Correction} extracted {rows.Length} unique images at two scales");
+    }
+    static void AuditHeads(string directory,bool stabilize=true)
     {
         using var data=JsonDocument.Parse(File.ReadAllBytes(Path.Combine(directory,"frames.json")));
         var rows=data.RootElement.EnumerateArray().Where(x=>x.GetProperty("test").GetBoolean()).DistinctBy(x=>x.GetProperty("sha").GetString()).ToArray();
         Check(rows.Length==78,"independent profiles");
         using var standard=new Vision(true);
-        var classifier=new DefectTypes(true);
+        var classifier=new DefectTypes(true,stabilize);
         int[,] totals=new int[4,4];
         foreach(var row in rows)
         {
-            string hash=row.GetProperty("sha").GetString()!;
-            byte[] bytes=File.ReadAllBytes(Path.Combine(directory,"frames",hash+".png"));
-            Check(Convert.ToHexString(SHA256.HashData(bytes)).Equals(hash,StringComparison.OrdinalIgnoreCase),"verified held-out photo");
-            using var stream=new MemoryStream(bytes);
-            var frame=new PngBitmapDecoder(stream,BitmapCreateOptions.IgnoreColorProfile,BitmapCacheOption.OnLoad).Frames[0];
-            var rgb=new FormatConvertedBitmap(frame,PixelFormats.Bgr24,null,0);
-            var b=row.GetProperty("boxes").EnumerateArray().Select(z=>z.EnumerateArray().Select(k=>k.GetDouble()).ToArray()).MaxBy(z=>z[2]*z[3])!;
-            int w=rgb.PixelWidth,h=rgb.PixelHeight;
-            int side=Math.Min(Math.Min(w,h),(int)Math.Max(w*.15,1.45*Math.Max(b[2]*w,b[3]*h)));
-            int x=Math.Clamp((int)Math.Round(b[0]*w-side*.5),0,w-side),y=Math.Clamp((int)Math.Round(b[1]*h-side*.5),0,h-side);
-            var input=new CroppedBitmap(rgb,new System.Windows.Int32Rect(x,y,side,side));
+            var input=TrainingCrop(Frame.Prepare(TrainingFrame(directory,row),stabilize),row,1.45);
             string? hint=null;
             standard.Scores(input,false,values=>hint=classifier.Classify(values,true));
             int label=Array.IndexOf(new[]{0,3,5,7},row.GetProperty("label").GetInt32());
@@ -180,11 +221,11 @@ internal static partial class Program
         var images=raw.Select(Frame.Decode).ToArray();
         using var lite=new Vision(false);
         using var std=new Vision(true);
-        var inspector=new Inspector(new(AutoPause:false),lite,std);
+        var inspector=new Inspector(new(AutoPause:false,Stabilize:true),lite,std);
 
         var emb=images.Select(i=>{
             float[] x=[];
-            std.Scores(Inspector.Crop(i,Region.Default),false,f=>x=DefectTypes.Unit(f));
+            std.Scores(Inspector.Crop(Frame.Prepare(i,true),Region.Default),false,f=>x=DefectTypes.Unit(f));
             return x;
         }).ToArray();
         Console.WriteLine($"Normal reference similarity {emb[0].Zip(emb[1],(u,v)=>u*v).Sum():F4}");
@@ -226,6 +267,15 @@ internal static partial class Program
         Save("",failure,id);
         for(int i=0;i<4;i++)engine.Learn(archive,id,Region.Default,model);
         Check(engine.Count==2 && engine.Local(good)=="내 정상 사례 유사","2 confirmed normal samples, ignore other camera and unlabelled");
+        var views=new DefectTypes(true);
+        for(int i=0;i<2;i++)views.Learn(archive,id,Region.Default,model,true);
+        var regions=new System.Collections.Generic.List<float[]>();
+        model.Scores(Frame.Decode(reference),true,f=>regions.Add(DefectTypes.Unit(f)));
+        for(int i=0;i<regions.Count;i++)
+        {
+            Check(views.Local(regions[i],false,i,regions.Count)=="내 정상 사례 유사","match learned tile");
+            Check(views.Local(regions[i],false,i,regions.Count+1)==null,"ignore incompatible tiling");
+        }
         var saved=Save("출력물 이탈",failure,id);
         Save("출력물 이탈",Movie.Jpeg(Frame.Decode(failure)),id);
         for(int i=0;i<3;i++)engine.Learn(archive,id,Region.Default,model);
@@ -233,6 +283,19 @@ internal static partial class Program
         archive.Label(saved,"");
         engine.Learn(archive,id,Region.Default,model);
         Check(engine.Count==3 && engine.Local(bad)==null,"forget immediately when unlabelled");
+        var corrected=Incident.Create("corrected",null,DateTimeOffset.Now) with{
+            Profile=id,Label=Archive.Normal,SourceProcessing=Frame.Correction,AnalysisProcessing=Frame.Correction};
+        archive.Add(corrected,Movie.Jpeg(Frame.Prepare(Frame.Decode(reference),true)),new());
+        archive.Add(corrected with {Id=Incident.Create("other",null,DateTimeOffset.Now).Id,SourceProcessing="unknown"},failure,new());
+        for(int i=0;i<6;i++)engine.Learn(archive,id,Region.Default,model,stabilize:true);
+        Check(engine.Count==4,"only raw and matching sources in corrected mode");
+        float[] adjusted=[];
+        model.Scores(Inspector.Crop(Frame.Prepare(Frame.Decode(reference),true),Region.Default),false,f=>adjusted=DefectTypes.Unit(f));
+        Check(engine.Local(adjusted)=="내 정상 사례 유사","past examples use the live full-frame meter before cropping");
+        engine.Learn(archive,id,Region.Default,model);
+        Check(engine.Count==1,"switch clears stale feature space");
+        for(int i=0;i<5;i++)engine.Learn(archive,id,Region.Default,model);
+        Check(engine.Count==3 && engine.Local(good)=="내 정상 사례 유사","raw mode excludes adjusted originals");
         var hint=Pair(.1f,.2f) with {Kind="압출 부족 의심"};
         var a=new Advisory();
         Check(a.Observe(hint,1000)==null && a.Observe(hint,2000)==null && a.Observe(hint,3000)!=null &&

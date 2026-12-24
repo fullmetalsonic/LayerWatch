@@ -121,7 +121,7 @@
          <StackPanel>
           <DockPanel>
            <TextBlock Name="Score" DockPanel.Dock="Right" Text="—" FontWeight="Bold" FontSize="23" FontFamily="Segoe UI" Foreground="{StaticResource Blue}"/>
-           <TextBlock Text="AI 원점수  ·  판정 영역" FontWeight="SemiBold" FontSize="13"/>
+           <TextBlock Text="출력 위험 지수" FontWeight="SemiBold" FontSize="13" ToolTip="두 모델의 일치 정도, 같은 영역의 연속 감지, 이탈·뭉침 증거를 합친 지수입니다. 불량 확률과 다르며 아래에 원점수가 표시됩니다."/>
           </DockPanel>
           <ProgressBar Height="6" Name="ScoreBar" BorderThickness="0" Background="#DCE6F6" Foreground="{StaticResource Blue}" Margin="0,6,0,9"/>
           <DockPanel><TextBlock Name="Consecutive" DockPanel.Dock="Right" Style="{StaticResource Small}" Text="0 / 3회" Margin="6,0,0,0"/>

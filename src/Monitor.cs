@@ -7,7 +7,7 @@ namespace LayerWatch;
 
 internal record Settings(bool Standard=false, bool Wide=true, bool AutoPause=true, int Threshold=75, int Required=3,
     bool Dual=true,bool Early=true,bool Focus=true,bool Motion=true,bool Clips=true,bool AutoStart=true,Region? Area=null,
-    int KeepDays=30,int LimitMb=1024,bool Pattern=true,LapseOptions? Timelapse=null)
+    int KeepDays=30,int LimitMb=1024,bool Pattern=true,LapseOptions? Timelapse=null,bool Stabilize=false)
 {
     [System.Text.Json.Serialization.JsonIgnore]
     public LapseOptions Film=>Timelapse??new();
@@ -75,7 +75,7 @@ internal sealed class Guard(IPrinter printer,Settings settings)
     public async Task<Outcome> Respond(Job trigger, Func<bool> fresh,CancellationToken ct,Func<Task>? wait=null)
     {
         if(!fired || !trigger.Analyzable || Current?.Triggered!=true) return Outcome.Ignored;
-        if(trigger.CameraOnly || !trigger.CanPause || !settings.AutoPause)
+        if(!trigger.PauseAllowed || !settings.AutoPause)
         {
             nextAlert=lastAt+60000;
             fired=false;
@@ -88,7 +88,7 @@ internal sealed class Guard(IPrinter printer,Settings settings)
         fired=false;
         await printer.ConfirmIdentity(ct);
         var check=await printer.Detail(ct);
-        if(!check.Running || !check.CanPause || !check.Continues(trigger) || !fresh()) { Observe(check,Environment.TickCount64); return Outcome.Changed; }
+        if(!check.PauseAllowed || !check.Continues(trigger) || !fresh()) { Observe(check,Environment.TickCount64); return Outcome.Changed; }
         ct.ThrowIfCancellationRequested();
         fired=true;
         // A lost HTTP response does not prove the command failed. Never resend it.
@@ -118,13 +118,16 @@ internal sealed class Advisory
     public void Reset(){candidate=null;count=0;last=0;}
     public string? Observe(Reading r,long at)
     {
-        string? signal=r.ShiftHeld?"출력물 위치 변화 지속 · 베드 이탈 여부를 확인하세요.":
+        bool following=r.FollowsHead && r.Evidence==Physical.Tracking;
+        string? signal=following?"노즐 아래 동반 이동 · 출력물 부착 상태를 확인하세요.":
+            r.ShiftHeld?"출력물 위치 변화 지속 · 베드 이탈 여부를 확인하세요.":
+            r.KnownConflict?"정상 사례 유사 · 단독 고점 확인 필요":
             r.Kind is {} type && type!="내 정상 사례 유사"?type+" · 확대 영역을 확인하세요.":null;
         count=signal!=null && signal==candidate && at>last && at-last<=5500?count+1:1;
         last=at;candidate=signal;
-        if(signal==null || (!r.ShiftHeld && count<3) ||
+        if(signal==null || (following?count<2:!r.ShiftHeld && count<3) ||
             (next.TryGetValue(signal,out var until) && at<until))return null;
-        next[signal]=at+60000;
+        next[signal]=at+(r.KnownConflict?600000:60000);
         return signal;
     }
 }
@@ -150,6 +153,7 @@ internal sealed class WatchSession(ICameraPrinter printer,Settings settings,Acti
     public Guard Detector {get;}=new(printer,settings);
     int epoch;
     public volatile bool Armed,Automatic;
+    public volatile bool LearnCurrent;
     readonly VideoBuffer video=new();
     readonly Archive archive=store??Archive.Local;
     public TimeLapse? Lapse {get;private set;}
@@ -176,6 +180,7 @@ internal sealed class WatchSession(ICameraPrinter printer,Settings settings,Acti
                         return;
                     }
                     var frame=new Frame(jpeg,Frame.Decode(jpeg),now);
+                    if(settings.Stabilize)frame=frame with {Adjusted=Frame.Prepare(frame.Image,true)};
                     decoded=now;
                     if(recording && Armed)video.Push(frame);
                     Volatile.Write(ref latest,frame);
@@ -245,14 +250,14 @@ internal sealed class WatchSession(ICameraPrinter printer,Settings settings,Acti
         };
         if(result==Outcome.Paused)job=job with {Status="pause"};
         if(decision.Route is Route.Nozzle or Route.Displaced) message+=" · "+decision.Name;
-        var item=Incident.Create(message,reading,time) with {Profile=profile};
-        sending=Notify($"{message} · {decision.Reason} · 최고 {reading.Risk:P0}",frame,ct);
+        var item=Incident.Create(message,reading,time) with {Profile=profile,AnalysisProcessing=frame.AnalysisProcessing};
+        sending=Notify($"{message} · {decision.Reason} · 위험 지수 {reading.Risk:P0}",frame,ct);
         try
         {
             archive.Add(item,frame.Jpeg,settings);
             if(result==Outcome.Paused)
             {
-                guard.Protection.Confirm(item.Id,job,views,RepeatProtection.Fingerprint(frame.Image));
+                guard.Protection.Confirm(item.Id,job,views,RepeatProtection.Fingerprint(frame.Preview));
                 note("오탐이면 감지 기록에서 ‘정상 · 오탐’을 저장한 후 직접 재개하세요.");
             }
             if(settings.Clips)saving=Task.WhenAll(saving,SaveClip(item,frame,captured));
@@ -294,6 +299,7 @@ internal sealed class WatchSession(ICameraPrinter printer,Settings settings,Acti
         int learned=0;
         long previousSample=0,lastIdentity=Now;
         Job? job=first,prior=null;
+        Job? learningJob=null;
         long validAt=Now;
         void Reset(){guard.Gap();inspector.Reset();advice.Reset();}
         try
@@ -334,6 +340,11 @@ internal sealed class WatchSession(ICameraPrinter printer,Settings settings,Acti
                         if(saving.IsCompleted || (eligible && !job.Continues(prior)))video.Clear();
                     }
                     prior=job;
+                    if(LearnCurrent && Armed)
+                    {
+                        if(!job.Running || settings.AutoPause || Automatic || (learningJob!=null && !job.Continues(learningJob)))LearnCurrent=false;
+                        else learningJob=job;
+                    }
                     bool feedbackPending=guard.Protection.Marked;
                     guard.Observe(job,Now);
                     if(feedbackPending && guard.Protection.Remaining(Now)>0)
@@ -379,7 +390,7 @@ internal sealed class WatchSession(ICameraPrinter printer,Settings settings,Acti
                         if(!previewed)
                         {
                             await AnalysisPace.Slots.WaitAsync(ct);
-                            try {_=inspector.Check(frame!.Image,job);}
+                            try {_=inspector.Check(frame!.Image,job,frame.At,frame.Adjusted);}
                             finally {AnalysisPace.Slots.Release();}
                             inspector.Reset();previewed=true;note("로컬 AI와 카메라 확인 완료");
                         }
@@ -413,7 +424,7 @@ internal sealed class WatchSession(ICameraPrinter printer,Settings settings,Acti
                                 continue;
                             }
                             if(frame!.At-previousSample>5500)inspector.Reset();
-                            views=inspector.Check(frame.Image,job,frame.At);
+                            views=inspector.Check(frame.Image,job,frame.At,frame.Adjusted);
                         }
                         finally {pace.Record(Now-queued);AnalysisPace.Slots.Release();}
                         if(inspector.ExampleCount!=learned)
@@ -431,30 +442,34 @@ internal sealed class WatchSession(ICameraPrinter printer,Settings settings,Acti
                         else
                         {
                             int remaining=guard.Protection.Remaining(Now);
-                            var key=remaining>0?RepeatProtection.Fingerprint(frame.Image):null;
+                            var key=remaining>0?RepeatProtection.Fingerprint(frame.Preview):null;
                             bool triggered=!earlyOnly && guard.Sample(job,views,frame.At,key);
                             var current=guard.Current;
-                            var reading=current?.Reading??views.MaxBy(v=>v.Risk)!;
+                            var reading=current?.Reading??views.Select(v=>v.Fuse()).MaxBy(v=>v.Risk)!;
                             bool suspect=views.Any(v=>v.Risk>=settings.Threshold/100f || v.Moved || v.Evidence!=Physical.None || v.Pattern==Texture.Growing);
                             bool checkType=reading.Kind!=null && reading.Kind!="내 정상 사례 유사";
                             interval=pace.Interval(reading.Early || suspect || checkType);
                             string msg=earlyOnly?"진행률 0% · 관찰만":triggered?current!.Name+" · 불량 감지":guard.Count>0?current!.Name+" · 확인 중":
-                                guard.Suppressed?"동일 오탐 · 정지 유예":reading.ShiftHeld?"위치 변화 지속":reading.Moved?"이동 의심 · 재확인 중":
+                                guard.Suppressed?"동일 오탐 · 정지 유예":reading.KnownConflict?"정상 사례 유사 · 단독 정지 보류":reading.ShiftHeld?"위치 변화 지속":reading.Moved?"이동 의심 · 재확인 중":
                                 reading.Pattern==Texture.Growing?"엉킴 재확인 중":
                                 checkType?"불량 유형 재확인 중":suspect?"집중 관찰 중":reading.Early?"초반 집중 감시":"정상 감시 중";
                             string? protection=remaining>0?$"같은 장면의 재정지 유예 {remaining}초 · 다른 이상은 계속 판정합니다.":null;
-                            update(new(job,msg,reading.Risk,guard.Count,suspect,false,reading,current?.Required??settings.Required,Protection:protection,PeriodMs:interval));
-                            string? warning=triggered?null:advice.Observe(reading,frame.At);
+                            bool warning=reading.Risk>=settings.Threshold/100f || reading.FollowsHead || reading.ShiftHeld;
+                            update(new(job,msg,reading.Risk,guard.Count,warning,false,reading,current?.Required??settings.Required,Protection:protection,PeriodMs:interval));
+                            string? advisory=triggered?null:advice.Observe(reading,frame.At);
                             string marker=triggered?(current!.Route is Route.Nozzle or Route.Displaced?
-                                "불량 감지 · "+current.Name:"불량 감지"):warning??"";
-                            Lapse?.Sample(job,frame,views.Max(v=>v.Risk),marker);
+                                "불량 감지 · "+current.Name:"불량 감지"):advisory??"";
+                            bool learn=LearnCurrent && learningJob!=null && job.Running && !settings.AutoPause && !Automatic &&
+                                !triggered && views.Any(v=>v.KnownConflict || v.Kind=="내 정상 사례 유사") && views.All(v=>!v.Moved && v.OcclusionCheck==null && v.Evidence==Physical.None &&
+                                    v.Pattern!=Texture.Growing && (v.KnownConflict || v.Risk<settings.Threshold/100f));
+                            Lapse?.Sample(job,frame,reading.Risk,marker,learn,reading);
                             if(triggered)await Act(guard,job,current!,views,frame,seen,ct);
-                            else if(warning is {} movement)
+                            else if(advisory is {} movement)
                             {
                                 update(new(job,movement,reading.Risk,guard.Count,true,true,reading,current?.Required??settings.Required));
                                 try
                                 {
-                                    var incident=Incident.Create(movement,reading,DateTimeOffset.Now) with {Profile=profile};
+                                    var incident=Incident.Create(movement,reading,DateTimeOffset.Now) with {Profile=profile,AnalysisProcessing=frame.AnalysisProcessing};
                                     archive.Add(incident,frame.Jpeg,settings);
                                     if(settings.Clips && saving.IsCompleted)saving=SaveClip(incident,frame,Collect(frame,ct));
                                 }

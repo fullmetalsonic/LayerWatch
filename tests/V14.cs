@@ -78,6 +78,7 @@ internal static partial class Program
         public volatile int Defect=-1;
         public readonly int[] Reads=new int[12],Photos=new int[12];
         public volatile string? FirstStatus;
+        public volatile int FirstProgress=12;
         public readonly int[] Pauses=new int[12];
         public string Base(int i)=>$"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/{i}/";
         public FleetServer(byte[] healthy,byte[] failure)
@@ -138,7 +139,7 @@ internal static partial class Program
                 string json=action switch {
                     "api/version"=>"{\"server\":\"2.0\",\"text\":\"OctoPrint 2.0\"}",
                     "api/printer"=>"{\"temperature\":{\"tool0\":{\"actual\":212},\"bed\":{\"actual\":60}}}",
-                    "api/job"=>"{\"job\":{\"file\":{\"path\":\"Fixture-"+i+".gcode\"}},\"progress\":{\"completion\":"+(12+i*7)+",\"printTime\":240},\"state\":\""+state+"\"}",
+                    "api/job"=>"{\"job\":{\"file\":{\"path\":\"Fixture-"+i+".gcode\"}},\"progress\":{\"completion\":"+(i==0?FirstProgress:12+i*7)+",\"printTime\":240},\"state\":\""+state+"\"}",
                     _=>"{}"};
                 byte[] frame=i==Defect?bad:good;
                 byte[] payload=video?[255,216,255,254,0,5,(byte)i,(byte)counter,(byte)(counter>>8),..frame.AsSpan(2)]:Encoding.UTF8.GetBytes(json);
@@ -203,8 +204,15 @@ internal static partial class Program
         Wait(()=>first.Last?.Job?.Paused==true && first.Last.Score==null,"paused suspends AI and never resumes printer");
         server.FirstStatus="Printing";
         Wait(()=>first.Last?.Score!=null,"resume after pause");
+        server.FirstProgress=100;
+        Wait(()=>first.Last is {Job.Progress:1,Score:not null} && first.Hint.Text.Contains("100%"),"100 percent keeps updating risk while printing");
+        Check(first.Mode=="알림 전용" && first.Armed && server.Commands==0 && first.AutoPause.IsChecked==true,
+            "early 100 percent preserves settings without sending a command");
+        Wait(()=>first.FilmStatus.Text.Contains("촬영 중"),"resume displays active recording at 100 percent");
+        render(window,"still-printing-at-100");
         server.FirstStatus="Operational";
         Wait(()=>first.Waiting && first.Latest==null && first.Last?.Score==null,"finished returns to idle");
+        server.FirstProgress=12;
         var library=new FilmLibrary(root.Records,root.Read().Film);
         Wait(()=>library.List().Count==1 && library.Pending().Length==0,"auto job closed and verified MP4");
         int photos=server.Photos[0],polls=server.Reads[0];
@@ -212,6 +220,7 @@ internal static partial class Program
         Check(server.Photos[0]==photos && server.Commands==0,"idle camera stopped without controls");
         server.FirstStatus="Printing";
         Wait(()=>first.Last?.Score!=null && !first.Waiting,"new job starts automatically");
+        Check(first.Mode=="자동 정지" && !first.Hint.Text.Contains("100%"),"new job restores configured mode");
         Wait(()=>library.Pending().Length==1,"new job opens its own timelapse");
         void Switch(bool on)
         {

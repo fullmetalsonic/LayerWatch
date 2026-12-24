@@ -31,7 +31,11 @@ internal sealed class Hybrid(Settings settings)
 {
     // A tile can contribute once to each rule per camera frame. Activity in
     // another tile, or the other network, never completes this tile's streak.
-    sealed class Counters {public int Light,Standard,Both,Fast,Selected,Nozzle,Displaced;}
+    sealed class Counters
+    {
+        public int Light,Standard,Both,Fast,Selected,Nozzle,Displaced,Growth,Support;
+        public bool ReviewLight,ReviewStandard;
+    }
     readonly Dictionary<int,Counters> streaks=new();
     public void Clear()=>streaks.Clear();
     public Decision? Next(Reading[] views,Func<Reading,bool> suppress)
@@ -42,12 +46,12 @@ internal sealed class Hybrid(Settings settings)
         foreach(var view in views)
         {
             if(!streaks.TryGetValue(view.View,out var c))streaks[view.View]=c=new();
-            var current=new Decision(view,Route.None,0,settings.Required);
+            var current=new Decision(view.Fuse(),Route.None,0,settings.Required);
             void Track(ref int counter,bool high,int target,Route route)
             {
                 counter=high?counter+1:0;
                 if(counter==0)return;
-                var candidate=new Decision(view,route,counter,target);
+                var candidate=new Decision(view.Fuse(route,counter,target),route,counter,target);
                 if(candidate.BetterThan(current))current=candidate;
             }
             if(settings.Motion)
@@ -62,8 +66,23 @@ internal sealed class Hybrid(Settings settings)
                 int solo=settings.SoloRequired;
                 if(settings.Pattern && view.Pattern==Texture.Repeating && !view.Moved && !view.Early)
                     solo+=3;
-                Track(ref c.Light,view.Light>=settings.SoloLevel/100f,solo,Route.Light);
-                Track(ref c.Standard,view.Standard>=settings.SoloLevel/100f,solo,Route.Standard);
+                c.Growth=view.Pattern==Texture.Growing?c.Growth+1:0;
+                c.Support=low>=.25f?c.Support+1:0;
+                bool allowSolo=!view.KnownConflict || c.Growth>=3;
+                void Solo(ref int count,ref bool review,float? score,Route route)
+                {
+                    bool high=score>=settings.SoloLevel/100f;
+                    // A single subthreshold spike in the other network must
+                    // not turn previously disputed frames into a pause.
+                    review=high && c.Support<2 && low<settings.Threshold/100f && c.Growth<3 &&
+                        !view.ShiftHeld && view.Evidence<Physical.Carried &&
+                        (review || view.NearNormal || view.KnownConflict);
+                    // At most one extra confirmation window per disputed streak.
+                    int target=review?Math.Max(solo,settings.SoloRequired*2):solo;
+                    Track(ref count,allowSolo && high,target,route);
+                }
+                Solo(ref c.Light,ref c.ReviewLight,view.Light,Route.Light);
+                Solo(ref c.Standard,ref c.ReviewStandard,view.Standard,Route.Standard);
                 Track(ref c.Both,low>=settings.Threshold/100f,settings.Required,Route.Together);
                 Track(ref c.Fast,low>=settings.FastLevel/100f,2,Route.Fast);
             }

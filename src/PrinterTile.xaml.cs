@@ -24,7 +24,7 @@ public partial class PrinterTile : UserControl
     }
     internal void ShowFrame(Frame? frame)
     {
-        Preview.ImageSource=frame?.Image;
+        Preview.ImageSource=frame?.Preview;
         Empty.Visibility=frame==null?Visibility.Visible:Visibility.Collapsed;
     }
     internal void Sync()
@@ -47,7 +47,7 @@ public partial class PrinterTile : UserControl
         JobName.ToolTip=JobName.Text;
         Percent.Text=view.Percent.Text;
         Progress.Value=view.JobBar.Value;
-        Reading.Text=u?.Score is {} score?$"AI {score:P0}  ·  {view.Consecutive.Text}":view.WatchState.Text;
+        Reading.Text=u?.Score is {} score?$"위험 {score:P0}  ·  {view.Consecutive.Text}":view.WatchState.Text;
         Reading.ToolTip=view.WatchState.Text+"  "+view.Breakdown.Text+"  "+view.PatternState.Text;
         Warning.Text=view.Unread?view.LastAlert:u?.Message;
         Warning.ToolTip=Warning.Text;

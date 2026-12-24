@@ -11,6 +11,12 @@ namespace LayerWatch;
 
 internal sealed record Moment(long Ms,int Layer,float Score,string Event)
 {
+    public string SourceProcessing {get;init;}=Frame.Raw;
+    public string? AnalysisProcessing {get;init;}
+    public float? Light {get;init;}
+    public float? Standard {get;init;}
+    public int? View {get;init;}
+    public string? Signal {get;init;}
     public string Clock=>TimeSpan.FromMilliseconds(Ms).ToString(Ms>=86400000?@"d\.hh\:mm\:ss":@"hh\:mm\:ss");
 }
 internal sealed record Film(Guid Id,Guid Profile,DateTimeOffset Start,int Fps,int Width,int Height,Moment[] Frames)
@@ -152,8 +158,16 @@ internal sealed class FilmLibrary(Archive archive,LapseOptions options)
     }
     void Gather(Film film,Func<int,byte[]> jpeg)
     {
+        byte[] Key(int index,byte[] bytes)
+        {
+            var point=film.Frames[index];
+            return RepeatProtection.Fingerprint(Frame.Prepare(Frame.Decode(bytes),
+                point.AnalysisProcessing==Frame.Correction,point.SourceProcessing));
+        }
         var existing=Training.List().Where(x=>x.Film==film.Id).Select(x=>x.FrameIndex).ToHashSet();
-        var keys=new List<byte[]>();
+        var keys=existing.Where(i=>i>=0 && i<film.Frames.Length).Take(48)
+            .Select(i=>Key(i,jpeg(i))).ToList();
+        if(keys.Count>=48)return;
         var frames=film.Frames;
         var order=Enumerable.Range(0,frames.Length);
         var priority=order.Where(i=>frames[i].Event!="" || frames[i].Score>=.75f)
@@ -162,7 +176,7 @@ internal sealed class FilmLibrary(Archive archive,LapseOptions options)
         {
             if(existing.Contains(i))continue;
             var bytes=jpeg(i);
-            var key=RepeatProtection.Fingerprint(Frame.Decode(bytes));
+            var key=Key(i,bytes);
             if(keys.Any(x=>Similar(x,key)))continue;
             Add(film,i,bytes,"");
             keys.Add(key);
@@ -173,8 +187,9 @@ internal sealed class FilmLibrary(Archive archive,LapseOptions options)
     {
         var point=film.Frames[index];
         string reason=point.Event!=""?point.Event:point.Score>=.75?"고득점 검토":"출력 과정";
-        var item=Incident.Create($"타임랩스 · {point.Clock} · {reason} · AI {point.Score:P0}",null,film.Start.AddMilliseconds(point.Ms))
-            with {Film=film.Id,FrameIndex=index,Profile=film.Profile,Label=label};
+        var item=Incident.Create($"타임랩스 · {point.Clock} · {reason} · {(point.View.HasValue?"위험":"AI")} {point.Score:P0}",null,film.Start.AddMilliseconds(point.Ms))
+            with {Film=film.Id,FrameIndex=index,Profile=film.Profile,Label=label,
+                SourceProcessing=point.SourceProcessing,AnalysisProcessing=point.AnalysisProcessing};
         Training.Add(item,bytes,options.Quota);
         return item;
     }
@@ -203,18 +218,18 @@ internal sealed class Journal
     public const int Magic=0x15314D4C;
     readonly BinaryWriter writer;
     public readonly string Path;
+    public Guid Id {get;}=Guid.NewGuid();
     long free;
     readonly FilmLibrary library;
     public int Count {get;private set;}
     public Journal(FilmLibrary library,Guid profile,int fps,DateTimeOffset time)
     {
         this.library=library;
-        var id=Guid.NewGuid();
-        Path=System.IO.Path.Combine(library.Prepare(),"LW15_"+id.ToString("N")+".lwj");
+        Path=System.IO.Path.Combine(library.Prepare(),"LW15_"+Id.ToString("N")+".lwj");
         free=library.Prune(4096);
         if(free<4096)throw new ArchiveFull();
         writer=new(new FileStream(Path,FileMode.CreateNew,FileAccess.Write,FileShare.Read));
-        try{writer.Write(Magic);writer.Write(id.ToByteArray());writer.Write(profile.ToByteArray());writer.Write(time.ToUnixTimeMilliseconds());writer.Write(fps);free-=48;}
+        try{writer.Write(Magic);writer.Write(Id.ToByteArray());writer.Write(profile.ToByteArray());writer.Write(time.ToUnixTimeMilliseconds());writer.Write(fps);free-=48;}
         catch{writer.Dispose();throw;}
     }
     public void Append(Moment moment,byte[] jpeg)

@@ -13,6 +13,7 @@ namespace LayerWatch;
 public partial class PrinterView:UserControl
 {
     readonly MainWindow host;
+    bool learnCurrent=Environment.GetCommandLineArgs().Contains("--learn-current",StringComparer.OrdinalIgnoreCase);
     internal readonly Storage Store;
     internal readonly PrinterTile Tile;
     internal string Alias {get;private set;}
@@ -30,7 +31,7 @@ public partial class PrinterView:UserControl
     internal bool Unread {get;private set;}
     internal Update? Last {get;private set;}
     internal string? LastAlert {get;private set;}
-    internal string Mode=>server?.ViewOnly==true?"카메라 전용":(current??Selection()).AutoPause && Last?.Job?.CanPause!=false?"자동 정지":"알림 전용";
+    internal string Mode=>server?.ViewOnly==true?"카메라 전용":(current??Selection()).AutoPause && Last?.Job is not ({CanPause:false} or {Running:true,Progress:1})?"자동 정지":"알림 전용";
     internal Frame? Latest=>shown;
     internal Pairing? Bound=>bound;
     readonly CancellationTokenSource lifetime=new();
@@ -244,7 +245,7 @@ public partial class PrinterView:UserControl
         if(shown==null || Environment.TickCount64-shown.At>4200){Note("실시간 영상 수신 후 다시 시도하세요.");return;}
         try
         {
-            Store.Records.Add(Incident.Create("직접 저장한 사례",null,DateTimeOffset.Now) with {Profile=bound?.Profile??default},shown.Jpeg,preferences);
+            Store.Records.Add(Incident.Create("직접 저장한 사례",null,DateTimeOffset.Now) with {Profile=bound?.Profile??default,AnalysisProcessing=shown.AnalysisProcessing},shown.Jpeg,preferences);
             Note("사례 저장 완료 · 감지 기록에서 실제 상태를 분류하세요.");
         }
         catch(ArchiveFull){Alert("저장 한도에 도달했습니다. 보호 자료와 한도를 확인하세요.");}
@@ -290,9 +291,9 @@ public partial class PrinterView:UserControl
         shown=frame;
         Tile.ShowFrame(frame);
         SampleButton.IsEnabled=live;
-        Preview.ImageSource=frame?.Image;
+        Preview.ImageSource=frame?.Preview;
         IdleScreen.Visibility=live?Visibility.Collapsed:Visibility.Visible;
-        CamTag.Text=live?"실시간 영상":"카메라 대기";
+        CamTag.Text=!live?"카메라 대기":frame?.Adjusted!=null?"실시간 영상 · 밝기 보정":"실시간 영상";
         CamDot.Fill=live?Brushes.Turquoise:Brushes.LightSlateGray;
         if(!live && Waiting)
         {
@@ -307,6 +308,7 @@ public partial class PrinterView:UserControl
     internal void ShowUpdate(Update u)
     {
         bool wasWaiting=Waiting;
+        bool wasFinishing=Last?.Job is {Running:true,Progress:1};
         Last=u;
         var j=u.Job;
         if(session!=null && (wasWaiting!=Waiting || (!Armed && !Options.IsEnabled && !Busy)))
@@ -328,9 +330,11 @@ public partial class PrinterView:UserControl
         Bed.Text=j!=null && double.IsFinite(j.Bed)?$"베드  {j.Bed:0} °C":"베드  —";
         WatchState.Text=u.Message;
         if(Waiting)Hint.Text="Auto · 프린터 상태만 확인합니다. 출력을 시작하면 감시를 재개합니다.";
-        else if(wasWaiting && Armed)Hint.Text=WatchHint();
+        else if((wasWaiting || wasFinishing) && Armed)Hint.Text=WatchHint();
         else if(!Armed && session!=null && j?.Ended==true)Hint.Text="미리보기 · 다음 작업도 자동으로 감시하려면 Auto를 켜세요.";
-        if(session?.Armed==true && server?.Type==LinkType.Moonraker && current?.AutoPause==true && j?.Running==true)
+        if(session?.Armed==true && j is {Running:true,Progress:1})
+            Hint.Text="진행률 100% · 프린터가 출력 완료를 알릴 때까지 알림 전용으로 감시합니다.";
+        else if(session?.Armed==true && server?.Type==LinkType.Moonraker && current?.AutoPause==true && j?.Running==true)
             Hint.Text=j.CanPause?"감시 중 · 불량이 연속 감지되면 일시정지합니다. 재개는 직접 해 주세요.":
                 "일시정지 기능을 확인할 수 없어 알림 전용으로 감시합니다. Klipper의 pause_resume 설정을 확인하세요.";
         Breakdown.Text=u.Analysis?.Detail??((current??Selection()).ModelName+"  ·  분석 대기");
@@ -340,7 +344,8 @@ public partial class PrinterView:UserControl
         PatternState.Visibility=PatternState.Text==""?Visibility.Collapsed:Visibility.Visible;
         Score.Text=u.Score.HasValue?$"{u.Score*100:0.#}%":"—";
         ScoreBar.Value=(u.Score??0)*100;
-        Score.Foreground=ScoreBar.Foreground=u.Warning?Brushes.DarkOrange:(Brush)FindResource("Blue");
+        Score.Foreground=ScoreBar.Foreground=u.Analysis?.KnownConflict==true && u.Count==0?Brushes.SlateGray:
+            u.Warning?Brushes.DarkOrange:(Brush)FindResource("Blue");
         Consecutive.Text=$"{u.Count} / {(u.Needed>0?u.Needed:(int)Required.Value)}회";
         if(session!=null)
         {
@@ -462,8 +467,11 @@ public partial class PrinterView:UserControl
     {
         if(session==null || current==null)return;
         session.Automatic=Automatic;
+        session.LearnCurrent=learnCurrent && Store==Storage.Default && !Automatic && !current.AutoPause &&
+            current.Film.Enabled && current.Film.Samples && Last?.Job?.Running==true;
+        learnCurrent=false;
         session.Armed=true;
-        Hint.Text=WatchHint();
+        Hint.Text=session.LearnCurrent?"알림 전용 · 이번 출력에서 정상 사례와 일치하는 장면만 추가 학습합니다.":WatchHint();
         Note(current.AutoPause?"감시 시작 · 자동 일시정지 사용":"감시 시작 · 알림 전용");
         WatchState.Text="다음 판정 대기 중";
         Badge("감시 대기",good);
